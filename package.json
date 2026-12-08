@@ -1,0 +1,72 @@
+{
+  "name": "react-navigation-guards",
+  "version": "0.1.0",
+  "description": "Navigation guards for React Navigation: a server-driven access map (which screens may open) and asynchronous beforeEnter checks (hold the navigation, run a guard, then open the screen, another screen, or nothing). The target is never mounted before the guards decide.",
+  "keywords": [
+    "access-control",
+    "authorization",
+    "beforeEnter",
+    "deeplink",
+    "guard",
+    "middleware",
+    "navigation",
+    "react-native",
+    "react-navigation"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ersincakmak/react-navigation-guards.git"
+  },
+  "homepage": "https://github.com/ersincakmak/react-navigation-guards#readme",
+  "bugs": {
+    "url": "https://github.com/ersincakmak/react-navigation-guards/issues"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "default": "./dist/react.js"
+    },
+    "./react-native": {
+      "types": "./dist/react-native/index.d.ts",
+      "default": "./dist/react-native/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "skills",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "test": "npm run typecheck && npm run build && node --test \"test/*.test.mjs\"",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": {
+    "react": ">=18",
+    "react-native": ">=0.72"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "react-native": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "react": "19.3.0",
+    "react-native": "0.88.1",
+    "typescript": "^6.0.3",
+    "@react-navigation/routers": "^7.0.0"
+  }
+}
