@@ -1,0 +1,10 @@
+{
+  "expo": {
+    "name": "guards-v7",
+    "slug": "guards-example-v7",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "ios": { "supportsTablet": false },
+    "experiments": { "tsconfigPaths": false }
+  }
+}

@@ -1,3 +1,10 @@
 node_modules
 dist
 *.tgz
+
+# example apps (standalone, each with its own install)
+example/*/node_modules/
+example/*/.expo/
+example/*/dist/
+example/*/ios/
+example/*/android/
