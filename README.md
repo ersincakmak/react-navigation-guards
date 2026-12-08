@@ -190,8 +190,7 @@ yet, the screen opens without its pre-open check. When you add a navigator, add 
 are not looked up in the access map for actions; do not put navigator names in the map.
 
 To open screens differently, pass `navigate: (path, params, commit) => …` (`params` is the cleared object: pass it on
-as the innermost params unchanged). It applies to every redirect target and deeplink; to open one redirect with
-`PUSH` / `REPLACE`, use `redirect(path, params, { as })` instead (see "How a redirect target opens").
+as the innermost params unchanged).
 
 To wire it by hand without the ref:
 `guards.setCommitter(createNavigationCommitter({ dispatch, isReady, navigate, guards }))`.
@@ -345,8 +344,8 @@ What it returns (using the functions from the context):
 
 | Outcome | Effect |
 | --- | --- |
-| `proceed(params?)` | The screen opens. Given `params`, it opens with them (data the check fetched); typed as this screen's params |
-| `redirect(path, params?, { as? })` | Another screen opens instead; `canOpen` and the target's own guard apply too. `path` must be a screen of the list and `params` that screen's params (required when the screen requires them). `as` chooses how it opens (below) |
+| `proceed(params?, { ifOpen? })` | The screen opens. Given `params`, it opens with them (data the check fetched); typed as this screen's params. `ifOpen`: what to do when it is already open (below) |
+| `redirect(path, params?, { ifOpen? })` | Another screen opens instead; `canOpen` and the target's own guard apply too. `path` must be a screen of the list and `params` that screen's params (required when the screen requires them). `ifOpen`: what to do when that screen is already open (below) |
 | `block(message?)` | Nothing opens; `onBlocked` is called |
 
 ```ts
@@ -358,39 +357,51 @@ guards.beforeEnter('loan-application', ({ redirect }) => {
 });
 ```
 
-### How a redirect target opens
-
-By default a redirect target is opened with `NAVIGATE`. When the target is already open, React Navigation goes back
-to that route and only swaps its params: the screen is not mounted again, so state it built from the old params
-(a form, a title set on mount) stays. When a guard needs a fresh screen, it says so on that redirect:
-
-```ts
-guards.beforeEnter('loan-application', ({ params, redirect }) =>
-  redirect('loan-form', { module: params.module }, { as: 'replace' }),
-);
-```
-
-| `as` | Dispatched | Result |
-| --- | --- | --- |
-| _(omitted)_ | `NAVIGATE` | Goes to the target, or back to it when it is already open (params replaced, not remounted) |
-| `'push'` | `PUSH` | A new route on top, also when the target is already open; the old one stays below it |
-| `'replace'` | `REPLACE` | The focused route of the stack that holds the target is replaced by a new one |
-
-The choice belongs to that one redirect; other guards keep opening with `NAVIGATE`, and the target's own guard
-still runs. When the target's guard redirects again, that redirect's own `as` applies.
-
-- `PUSH` and `REPLACE` are stack actions. They are dispatched with the target's own name and reach the stack that
-  holds it through the focused navigators (an unfocused nested stack is not entered; the `registry` and the
-  `navigate` option are not used for them).
-- `REPLACE` replaces whatever is focused in that stack. From a tab inside the stack, that is the tab navigator's
-  route: use `'replace'` when the screen being left is a screen of the same stack, `'push'` otherwise.
-
 The type of `params` is a declaration, like `route.params`: values that come from a deeplink are not validated at
 runtime.
 
 A thrown error, a timeout (default 15 s), a redirect loop (default: at most 5 redirects) or no returned outcome all
 fail **closed**: nothing opens and `onFailed({ reason })` is called
 (`'error' | 'timeout' | 'redirect-loop' | 'no-outcome'`).
+
+### When the screen is already open
+
+The screen a guard opens may already be open: the focused one (a deeplink to the screen the user is on, with other
+params) or one further down the stack. React Navigation's `navigate` then goes back to it and only swaps its params;
+the screen is not mounted again, so whatever it built from the old params on mount (a form, a title, a request)
+stays. `ifOpen` lets the guard decide, for this one outcome:
+
+```ts
+guards.beforeEnter('loan-application', ({ params, redirect }) =>
+  redirect('loan-form', { module: params.module }, {
+    ifOpen: ({ sameParams }) => (sameParams ? 'keep' : 'replace'),
+  }),
+);
+```
+
+| `ifOpen` | The open screen |
+| --- | --- |
+| `'navigate'` _(default)_ | What `navigate` does in your React Navigation version (6: goes back to it, params swapped, not mounted again) |
+| `'replace'` | Gone back to, then replaced by a new route (new key): it mounts again with the new params |
+| `'keep'` | Gone back to and left as it is (params unchanged). When it is the focused screen, nothing happens at all |
+| `(screen) => mode` | Chosen per case. `screen`: `{ path, params, openParams, sameParams }`; return `undefined` for `navigate` |
+
+- **Further down the stack:** the screens above it are closed first (gone back to it), then the mode applies; with
+  `replace` the screen below them is the one that mounts again.
+- **`sameParams`** compares the values, not the objects: plain objects and arrays deeply, dates by time, anything
+  else with `Object.is`; keys holding `undefined` count as absent, and the screen's `initialParams` are merged in
+  first, as the router does. The same comparison is exported as `equalParams(a, b)`.
+- **Which route is "the open one"** is found the way the stack router finds it: by the screen's `getId` when it has
+  one, else the focused route, else the last route of that name.
+- `proceed` uses its own `ifOpen`; without one, the `ifOpen` of the redirect that led to this screen applies. A
+  further redirect uses its own.
+- It applies when the screen is opened with `navigate`: redirect targets, deeplinks and replayed `navigate` calls.
+  A replayed `push` / `replace` stays as it was. It is applied by the **stack** navigator that holds the screen; on a
+  tab or drawer navigator (every screen is always there) the router's own behaviour stays. The choice travels on the
+  params object the guards dispatch, so a custom `navigate` option keeps it as long as it passes that object on as
+  the innermost params (as it should).
+- An `ifOpen` function runs inside the router: keep it fast and pure. If it throws, the error is logged and
+  `navigate` applies.
 
 ## API
 
@@ -412,9 +423,10 @@ fail **closed**: nothing opens and `onFailed({ reason })` is called
 | `createNavigationCommitter(options)` | A committer that dispatches the resolved result; only for wiring by hand without `navigationRef` |
 | `unguardedRouteIn(guards, state)` | The first guarded screen in a state whose check has not run |
 | `targetPath`, `targetParams`, `withTargetParams`, `focusedLeafRoute` | Action / state helpers |
+| `equalParams(a, b)` | The value comparison behind `sameParams` of `ifOpen` |
 
 The guards object: `access`, `navigationRef`, `beforeEnter`, `has`, `clear`, `request`, `resolve`, `cancel`,
-`getPending`, `subscribe`, `setCommitter`, `clearedParams`, `carryClearance`, `isCleared`, `needsCheck`,
+`getPending`, `subscribe`, `setCommitter`, `clearedParams`, `carryClearance`, `isCleared`, `ifOpenOf`, `needsCheck`,
 `isContainer`, `hold`.
 
 `guards.access`: `isAllowed`, `load`, `setScreens`, `reset`, `bumpGeneration`, `denied`, `getState`, `subscribe`.

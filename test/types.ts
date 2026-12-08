@@ -33,14 +33,23 @@ guards.beforeEnter('loan', async ({ params, path, proceed, redirect, block }) =>
   redirect('loan-status', { id: '1' });
   // @ts-expect-error `home` takes no params
   redirect('home', { id: 1 });
-  redirect('home', undefined, { as: 'push' });
-  redirect('loan-status', { id: 1 }, { as: 'replace' });
-  // @ts-expect-error not an open mode
-  redirect('loan-status', { id: 1 }, { as: 'reset' });
-  // @ts-expect-error params still required with options
-  redirect('loan-status', undefined, { as: 'push' });
   // @ts-expect-error not the params of `loan`
   proceed({ id: 1 });
+
+  redirect('loan-status', { id: 1 }, { ifOpen: 'replace' });
+  redirect('home', undefined, { ifOpen: ({ sameParams }) => (sameParams ? 'keep' : 'replace') });
+  redirect('loan-status', { id: 1 }, {
+    ifOpen: ({ params: next, openParams }) => (next.id === openParams.id ? 'keep' : undefined),
+  });
+  proceed(params, { ifOpen: ({ params: next }) => (next.from ? 'replace' : 'navigate') });
+  // @ts-expect-error not an open mode
+  redirect('loan-status', { id: 1 }, { ifOpen: 'push' });
+  // @ts-expect-error the params of `loan-status` have no `from`
+  redirect('loan-status', { id: 1 }, { ifOpen: ({ params: next }) => (next.from ? 'keep' : 'replace') });
+  // @ts-expect-error params are still required with options
+  redirect('loan-status', undefined, { ifOpen: 'replace' });
+  // @ts-expect-error `ifOpen` of `loan` gets the params of `loan`
+  proceed(params, { ifOpen: ({ params: next }) => (next.id ? 'keep' : 'replace') });
 
   return proceed({ from: 'check' });
 });

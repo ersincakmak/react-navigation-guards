@@ -50,15 +50,37 @@ export type AnyGuardParamList = Record<string, Record<string, unknown> | undefin
 type PathOf<ParamList> = keyof ParamList & string;
 
 /**
- * How a redirect target is opened. Default (`undefined`): NAVIGATE, which goes
- * back to the target when it is already open and only swaps its params.
- * - `push`: PUSH a new route on top, even when the target is already open.
- * - `replace`: REPLACE the focused route of the stack that holds the target.
+ * What happens when the screen a guard opens is already open in the stack
+ * navigator that holds it (focused, or further down the stack):
+ * - `navigate`: what React Navigation's NAVIGATE does (version 6: go back to
+ *   it and swap its params). The default.
+ * - `replace`: go back to it, then replace it with a new route (new key): the
+ *   screen mounts again with the new params.
+ * - `keep`: go back to it and leave it as it is (params unchanged). When it
+ *   is the focused screen, nothing changes at all.
  */
-export type RedirectMode = 'push' | 'replace';
+export type OpenMode = 'navigate' | 'replace' | 'keep';
 
-export interface RedirectOptions {
-  as?: RedirectMode;
+/** What `ifOpen` is told when the screen is already open. */
+export interface OpenScreen<Params = Record<string, unknown> | undefined> {
+  /** The screen (route name). */
+  path: string;
+  /** Params it is being opened with (merged over its `initialParams`, as the router would). */
+  params: Params;
+  /** Params of the route that is open. */
+  openParams: Params;
+  /** `params` and `openParams` hold the same values (deep, `undefined` values ignored). */
+  sameParams: boolean;
+}
+
+/** A fixed mode, or one chosen from the open route (e.g. `replace` only when the params changed). */
+export type IfOpen<Params = Record<string, unknown> | undefined> =
+  | OpenMode
+  | ((screen: OpenScreen<Params>) => OpenMode | undefined);
+
+export interface OpenOptions<Params = Record<string, unknown> | undefined> {
+  /** Applies only when the screen is already open in its stack navigator. Default: `navigate`. */
+  ifOpen?: IfOpen<Params>;
 }
 
 /**
@@ -66,19 +88,22 @@ export interface RedirectOptions {
  * the screen requires them.
  */
 export type RedirectArgs<ParamList> = {
-  [Path in PathOf<ParamList>]: undefined extends ParamList[Path]
-    ? [path: Path, params?: ParamList[Path], options?: RedirectOptions]
-    : [path: Path, params: ParamList[Path], options?: RedirectOptions];
+  [Path in PathOf<ParamList>]: RedirectArgsFor<ParamList, Path>;
 }[PathOf<ParamList>];
 
+/** `[path, params, options]` of one screen (`redirect` is generic over it, so `ifOpen` gets typed params). */
+export type RedirectArgsFor<ParamList, Path extends PathOf<ParamList>> = undefined extends ParamList[Path]
+  ? [path: Path, params?: ParamList[Path], options?: OpenOptions<ParamList[Path]>]
+  : [path: Path, params: ParamList[Path], options?: OpenOptions<ParamList[Path]>];
+
 export type GuardOutcome<ParamList = AnyGuardParamList, Path extends keyof ParamList = keyof ParamList> =
-  | { kind: 'proceed'; params?: ParamList[Path] }
+  | { kind: 'proceed'; params?: ParamList[Path]; ifOpen?: IfOpen<ParamList[Path]> }
   | {
       [Target in PathOf<ParamList>]: {
         kind: 'redirect';
         path: Target;
         params?: ParamList[Target];
-        as?: RedirectMode;
+        ifOpen?: IfOpen<ParamList[Target]>;
       };
     }[PathOf<ParamList>]
   | { kind: 'block'; message?: string };
@@ -97,14 +122,17 @@ export interface GuardContext<ParamList = AnyGuardParamList, Path extends keyof 
   /** Aborted when the request is cancelled, superseded or timed out. Pass it to your HTTP calls. */
   signal: AbortSignal;
 
-  /** Open this screen. `params` replaces the caller's params when given. */
-  proceed(params?: ParamList[Path]): GuardOutcome<ParamList, Path>;
+  /**
+   * Open this screen. `params` replaces the caller's params when given.
+   * `ifOpen`: what to do when the screen is already open (see `OpenMode`).
+   */
+  proceed(params?: ParamList[Path], options?: OpenOptions<ParamList[Path]>): GuardOutcome<ParamList, Path>;
   /**
    * Open another screen instead (its own guard runs too). Path and params are
-   * checked against the param list. `{ as: 'push' | 'replace' }` opens it with
-   * PUSH / REPLACE instead of NAVIGATE.
+   * checked against the param list. `ifOpen`: what to do when that screen is
+   * already open (see `OpenMode`).
    */
-  redirect(...args: RedirectArgs<ParamList>): GuardOutcome<ParamList, Path>;
+  redirect<Target extends PathOf<ParamList>>(...args: RedirectArgsFor<ParamList, Target>): GuardOutcome<ParamList, Path>;
   /** Open nothing. `message` is handed to `onBlocked`. */
   block(message?: string): GuardOutcome<ParamList, Path>;
 }
@@ -123,9 +151,9 @@ export type GuardFailureReason = 'error' | 'timeout' | 'redirect-loop' | 'no-out
 export type GuardResult =
   /**
    * Open `path` with `params`. `redirected` ⇒ it is not the path that was
-   * requested; `as` ⇒ the redirect that led here asked for PUSH / REPLACE.
+   * requested. `ifOpen` ⇒ what to do when it is already open.
    */
-  | { kind: 'open'; path: string; params: object | undefined; redirected: boolean; as?: RedirectMode }
+  | { kind: 'open'; path: string; params: object | undefined; redirected: boolean; ifOpen?: IfOpen<any> }
   /** A guard said no. */
   | { kind: 'blocked'; path: string; message?: string }
   /** A redirect pointed at a screen `canOpen` refuses. */
@@ -150,10 +178,11 @@ export interface GuardCommit {
   params: Record<string, unknown>;
   redirected: boolean;
   /**
-   * Set when the redirect that led to `path` asked for `{ as: 'push' | 'replace' }`:
-   * the committer dispatches PUSH / REPLACE instead of calling `navigate`.
+   * What to do when `path` is already open. Kept on `params` too: the router
+   * guard of the stack that holds the screen applies it when this very params
+   * object arrives with a NAVIGATE.
    */
-  as?: RedirectMode;
+  ifOpen?: IfOpen<any>;
   requestedPath: string;
   source: NavigationSource;
   /** The held router action, to be replayed as it was. */
@@ -204,8 +233,7 @@ export interface NavigationGuardsOptions<ParamList = AnyGuardParamList> {
    * replay (a redirect target, a deeplink). `params` is the cleared object:
    * pass it on as the innermost params. Default: NAVIGATE to
    * `registry.toRoute(path, params)`; without a registry NAVIGATE(path, params),
-   * which only reaches screens of the root navigator. Not called for a redirect
-   * with `{ as: 'push' | 'replace' }`: that one is dispatched as PUSH / REPLACE.
+   * which only reaches screens of the root navigator.
    */
   navigate?: (path: keyof ParamList & string, params: Record<string, unknown>, commit: GuardCommit) => void;
   /**

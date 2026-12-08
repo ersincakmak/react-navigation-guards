@@ -1,5 +1,5 @@
 import { reportCallbackError } from './report';
-import type { GuardCommit, NavigationActionLike } from './types';
+import type { GuardCommit, NavigationActionLike, OpenMode } from './types';
 import type { NavigationGuards as TypedNavigationGuards } from './createNavigationGuards';
 
 /** These helpers only read paths at runtime, so guards of any param list fit. */
@@ -362,12 +362,156 @@ function intercept(guards: NavigationGuards, action: NavigationActionLike, state
   return false;
 }
 
+/**
+ * Deep equality of params as values: plain objects and arrays by content
+ * (keys holding `undefined` count as absent), dates by time, anything else
+ * with Object.is. `undefined` params equal `{}`.
+ */
+export function equalParams(a: unknown, b: unknown, depth = 0): boolean {
+  if (Object.is(a, b)) {
+    return true;
+  }
+  if (depth > 32) {
+    return false;
+  }
+  if (depth === 0) {
+    a ??= {};
+    b ??= {};
+  }
+  if (a instanceof Date && b instanceof Date) {
+    return a.getTime() === b.getTime();
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, i) => equalParams(item, b[i], depth + 1))
+    );
+  }
+  if (!isPlainObject(a) || !isPlainObject(b)) {
+    return false;
+  }
+  const keysOf = (o: Record<string, unknown>) => Object.keys(o).filter((k) => o[k] !== undefined);
+  const keys = keysOf(a);
+  return (
+    keys.length === keysOf(b).length &&
+    keys.every((k) => Object.prototype.hasOwnProperty.call(b, k) && equalParams(a[k], b[k], depth + 1))
+  );
+}
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+};
+
+interface StackStateLike extends StateLike {
+  key?: string;
+  routeNames?: readonly string[];
+  routes: readonly (RouteLike & { key: string; path?: string })[];
+}
+
+interface RouterOptionsLike {
+  routeNames?: readonly string[];
+  routeParamList?: Record<string, object | undefined>;
+  routeGetIdList?: Record<string, ((options: { params?: object }) => string | undefined) | undefined>;
+}
+
+let routeSeq = 0;
+const newRouteKey = (name: string) => `${name}-guard-${(routeSeq++).toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+
+/**
+ * Index of the route a NAVIGATE to `name` would go to, the way StackRouter
+ * finds it: by `getId` when the screen has one, else the focused route when
+ * it has that name, else the last route with that name. -1: not open.
+ */
+function openRouteIndex(state: StackStateLike, name: string, params: object | undefined, options?: RouterOptionsLike): number {
+  const getId = options?.routeGetIdList?.[name];
+  const id = getId?.({ params });
+  if (id) {
+    return state.routes.findIndex((route) => route.name === name && getId!({ params: route.params }) === id);
+  }
+  const index = state.index ?? state.routes.length - 1;
+  if (state.routes[index]?.name === name) {
+    return index;
+  }
+  for (let i = state.routes.length - 1; i >= 0; i--) {
+    if (state.routes[i].name === name) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * `ifOpen` of a guard outcome, applied by the stack navigator that holds the
+ * screen: a NAVIGATE carrying the cleared params object the guards committed,
+ * to a screen that is already open in this stack. Returns the next state, or
+ * `undefined` to let the router handle the action as usual (`navigate`, the
+ * screen is not open here, not a stack, no `ifOpen`).
+ */
+function openExisting(
+  guards: NavigationGuards,
+  state: StackStateLike | undefined,
+  action: NavigationActionLike,
+  options?: RouterOptionsLike,
+): StackStateLike | undefined {
+  if (action.type !== 'NAVIGATE' || state?.type !== 'stack') {
+    return undefined;
+  }
+  const payload = action.payload as { name?: string; key?: string; params?: object; path?: string } | undefined;
+  const name = payload?.name;
+  const ifOpen = guards.ifOpenOf(payload?.params);
+  if (!ifOpen || !name || payload.key !== undefined) {
+    return undefined;
+  }
+  if (!(state.routeNames ?? options?.routeNames)?.includes(name)) {
+    return undefined;
+  }
+  const index = openRouteIndex(state, name, payload.params, options);
+  if (index === -1) {
+    return undefined;
+  }
+  const route = state.routes[index];
+  const initialParams = options?.routeParamList?.[name];
+  const params = initialParams !== undefined ? { ...initialParams, ...payload.params } : payload.params;
+
+  let mode: OpenMode | undefined;
+  try {
+    mode =
+      typeof ifOpen === 'function'
+        ? ifOpen({ path: name, params, openParams: route.params, sameParams: equalParams(params, route.params) })
+        : ifOpen;
+  } catch (error) {
+    reportCallbackError(error);
+    mode = undefined;
+  }
+
+  const below = state.routes.slice(0, index);
+  if (mode === 'keep') {
+    const focusedIndex = state.index ?? state.routes.length - 1;
+    return focusedIndex === index && state.routes.length === index + 1
+      ? state
+      : { ...state, index, routes: [...below, route] };
+  }
+  if (mode === 'replace') {
+    const fresh = { key: newRouteKey(name), name, params, ...(payload.path !== undefined ? { path: payload.path } : null) };
+    return { ...state, index, routes: [...below, fresh] };
+  }
+  return undefined;
+}
+
 function overridesOf(guards: NavigationGuards, router: RouterLike): RouterLike {
   const overrides: RouterLike = {
     // Same state ⇒ "handled, nothing changed": the action does not bubble to
     // the parent navigator (returning null would).
     getStateForAction: (state, action, options) =>
-      intercept(guards, action, state) ? state : router.getStateForAction(state, action, options),
+      intercept(guards, action, state)
+        ? state
+        : (openExisting(guards, state, action, options) ?? router.getStateForAction(state, action, options)),
   };
   if (router.getInitialState) {
     overrides.getInitialState = (options) => focusFirstAllowed(guards, router.getInitialState!(options));
@@ -496,8 +640,7 @@ export interface NavigationCommitterOptions {
   /**
    * How to open a path that has no held action to replay (redirect target,
    * deeplink). `params` is the cleared object: pass it on as the innermost
-   * params. Default: dispatch NAVIGATE(path, params). Not called for a redirect
-   * with `{ as: 'push' | 'replace' }`: that one is dispatched as PUSH / REPLACE.
+   * params. Default: dispatch NAVIGATE(path, params).
    */
   navigate?: (path: string, params: Record<string, unknown>, commit: GuardCommit) => void;
   readyPollMs?: number;
@@ -512,9 +655,7 @@ export interface NavigationCommitterOptions {
 
 /**
  * The usual committer: replay the held action when the requested screen opens
- * (push stays push, replace stays replace); for a redirect with
- * `{ as: 'push' | 'replace' }` dispatch PUSH / REPLACE of the target; otherwise
- * navigate to the final path.
+ * (push stays push, replace stays replace), otherwise navigate to the final path.
  *
  * Only for wiring it by hand: `createNavigationGuards({ navigationRef })` does this for you.
  *
@@ -543,11 +684,6 @@ export function createNavigationCommitter({
     whenReady(() => {
       if (commit.action && !commit.redirected) {
         dispatch(withTargetParams(commit.action, commit.params, commit.path, guards?.carryClearance));
-      } else if (commit.as) {
-        dispatch({
-          type: commit.as === 'push' ? 'PUSH' : 'REPLACE',
-          payload: { name: commit.path, params: commit.params },
-        });
       } else {
         navigate(commit.path, commit.params, commit);
       }
