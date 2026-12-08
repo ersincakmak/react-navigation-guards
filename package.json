@@ -1,6 +1,6 @@
 {
   "name": "react-navigation-guards",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Navigation guards for React Navigation: a server-driven access map (which screens may open) and asynchronous beforeEnter checks (hold the navigation, run a guard, then open the screen, another screen, or nothing). The target is never mounted before the guards decide.",
   "keywords": [
     "access-control",
