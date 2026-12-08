@@ -482,6 +482,12 @@ The guards object: `access`, `navigationRef`, `beforeEnter`, `has`, `clear`, `re
 - **`preload` is ignored for a guarded screen** (it would mount the screen before its check).
 - The checks run on the client and are for user experience; enforce authorization on the server as well.
 
+## Examples
+
+[`example/`](example) holds three small Expo apps, one each for React Navigation 5, 6 and 7, that run the same demo:
+a server-driven access map, a guard with every outcome, deeplinks, and every `ifOpen` mode. See
+[example/README.md](example/README.md).
+
 ## Development
 
 ```sh

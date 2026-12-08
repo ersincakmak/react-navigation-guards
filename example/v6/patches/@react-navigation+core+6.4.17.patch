@@ -1,0 +1,362 @@
+diff --git a/node_modules/@react-navigation/core/lib/commonjs/RouterOverrideContext.js b/node_modules/@react-navigation/core/lib/commonjs/RouterOverrideContext.js
+new file mode 100644
+index 0000000..a6f358d
+--- /dev/null
++++ b/node_modules/@react-navigation/core/lib/commonjs/RouterOverrideContext.js
+@@ -0,0 +1,17 @@
++"use strict";
++
++Object.defineProperty(exports, "__esModule", {
++  value: true
++});
++exports.default = void 0;
++var React = _interopRequireWildcard(require("react"));
++function _getRequireWildcardCache(nodeInterop) { if (typeof WeakMap !== "function") return null; var cacheBabelInterop = new WeakMap(); var cacheNodeInterop = new WeakMap(); return (_getRequireWildcardCache = function (nodeInterop) { return nodeInterop ? cacheNodeInterop : cacheBabelInterop; })(nodeInterop); }
++function _interopRequireWildcard(obj, nodeInterop) { if (!nodeInterop && obj && obj.__esModule) { return obj; } if (obj === null || typeof obj !== "object" && typeof obj !== "function") { return { default: obj }; } var cache = _getRequireWildcardCache(nodeInterop); if (cache && cache.has(obj)) { return cache.get(obj); } var newObj = {}; var hasPropertyDescriptor = Object.defineProperty && Object.getOwnPropertyDescriptor; for (var key in obj) { if (key !== "default" && Object.prototype.hasOwnProperty.call(obj, key)) { var desc = hasPropertyDescriptor ? Object.getOwnPropertyDescriptor(obj, key) : null; if (desc && (desc.get || desc.set)) { Object.defineProperty(newObj, key, desc); } else { newObj[key] = obj[key]; } } } newObj.default = obj; if (cache) { cache.set(obj, newObj); } return newObj; }
++/**
++ * [patch] Backport of React Navigation 7's `UNSTABLE_router` navigator prop.
++ * Carries the prop from the component returned by `createNavigatorFactory`
++ * to `useNavigationBuilder`, whatever navigator sits in between.
++ */
++const RouterOverrideContext = /*#__PURE__*/React.createContext(undefined);
++var _default = RouterOverrideContext;
++exports.default = _default;
+diff --git a/node_modules/@react-navigation/core/lib/commonjs/createNavigatorFactory.js b/node_modules/@react-navigation/core/lib/commonjs/createNavigatorFactory.js
+index e73a338..97b1082 100644
+--- a/node_modules/@react-navigation/core/lib/commonjs/createNavigatorFactory.js
++++ b/node_modules/@react-navigation/core/lib/commonjs/createNavigatorFactory.js
+@@ -4,7 +4,9 @@ Object.defineProperty(exports, "__esModule", {
+   value: true
+ });
+ exports.default = createNavigatorFactory;
++var React = require("react");
+ var _Group = _interopRequireDefault(require("./Group"));
++var _RouterOverrideContext = _interopRequireDefault(require("./RouterOverrideContext"));
+ var _Screen = _interopRequireDefault(require("./Screen"));
+ function _interopRequireDefault(obj) { return obj && obj.__esModule ? obj : { default: obj }; }
+ /**
+@@ -15,12 +17,21 @@ function _interopRequireDefault(obj) { return obj && obj.__esModule ? obj : { de
+  * @returns Factory method to create a `Navigator` and `Screen` pair.
+  */
+ function createNavigatorFactory(Navigator) {
++  const NavigatorWithRouter = _ref => {
++    let {
++      UNSTABLE_router,
++      ...rest
++    } = _ref;
++    return /*#__PURE__*/React.createElement(_RouterOverrideContext.default.Provider, {
++      value: UNSTABLE_router
++    }, /*#__PURE__*/React.createElement(Navigator, rest));
++  };
+   return function () {
+     if (arguments[0] !== undefined) {
+       throw new Error("Creating a navigator doesn't take an argument. Maybe you are trying to use React Navigation 4 API? See https://reactnavigation.org/docs/hello-react-navigation for the latest API and guides.");
+     }
+     return {
+-      Navigator,
++      Navigator: NavigatorWithRouter,
+       Group: _Group.default,
+       Screen: _Screen.default
+     };
+diff --git a/node_modules/@react-navigation/core/lib/commonjs/useNavigationBuilder.js b/node_modules/@react-navigation/core/lib/commonjs/useNavigationBuilder.js
+index 14338b9..4c28cfa 100644
+--- a/node_modules/@react-navigation/core/lib/commonjs/useNavigationBuilder.js
++++ b/node_modules/@react-navigation/core/lib/commonjs/useNavigationBuilder.js
+@@ -14,6 +14,7 @@ var _NavigationHelpersContext = _interopRequireDefault(require("./NavigationHelp
+ var _NavigationRouteContext = _interopRequireDefault(require("./NavigationRouteContext"));
+ var _NavigationStateContext = _interopRequireDefault(require("./NavigationStateContext"));
+ var _PreventRemoveProvider = _interopRequireDefault(require("./PreventRemoveProvider"));
++var _RouterOverrideContext = _interopRequireDefault(require("./RouterOverrideContext"));
+ var _Screen = _interopRequireDefault(require("./Screen"));
+ var _types = require("./types");
+ var _useChildListeners = _interopRequireDefault(require("./useChildListeners"));
+@@ -137,14 +138,21 @@ function useNavigationBuilder(createRouter, options) {
+     screenListeners,
+     ...rest
+   } = options;
+-  const {
+-    current: router
+-  } = React.useRef(createRouter({
+-    ...rest,
+-    ...(route !== null && route !== void 0 && route.params && route.params.state == null && route.params.initial !== false && typeof route.params.screen === 'string' ? {
+-      initialRouteName: route.params.screen
+-    } : null)
+-  }));
++  const routerOverride = React.useContext(_RouterOverrideContext.default);
++  const routerRef = React.useRef();
++  if (routerRef.current === undefined) {
++    const original = createRouter({
++      ...rest,
++      ...(route !== null && route !== void 0 && route.params && route.params.state == null && route.params.initial !== false && typeof route.params.screen === 'string' ? {
++        initialRouteName: route.params.screen
++      } : null)
++    });
++    routerRef.current = routerOverride != null ? {
++      ...original,
++      ...routerOverride(original)
++    } : original;
++  }
++  const router = routerRef.current;
+   const routeConfigs = getRouteConfigsFromChildren(children);
+   const screens = routeConfigs.reduce((acc, config) => {
+     if (config.props.name in acc) {
+@@ -446,7 +454,9 @@ function useNavigationBuilder(createRouter, options) {
+   });
+   const NavigationContent = (0, _useComponent.default)(children => /*#__PURE__*/React.createElement(_NavigationHelpersContext.default.Provider, {
+     value: navigation
+-  }, /*#__PURE__*/React.createElement(_PreventRemoveProvider.default, null, children)));
++  }, /*#__PURE__*/React.createElement(_PreventRemoveProvider.default, null, /*#__PURE__*/React.createElement(_RouterOverrideContext.default.Provider, {
++    value: undefined
++  }, children))));
+   return {
+     state,
+     navigation,
+diff --git a/node_modules/@react-navigation/core/lib/module/RouterOverrideContext.js b/node_modules/@react-navigation/core/lib/module/RouterOverrideContext.js
+new file mode 100644
+index 0000000..d18af4a
+--- /dev/null
++++ b/node_modules/@react-navigation/core/lib/module/RouterOverrideContext.js
+@@ -0,0 +1,8 @@
++import * as React from 'react';
++/**
++ * [patch] Backport of React Navigation 7's `UNSTABLE_router` navigator prop.
++ * Carries the prop from the component returned by `createNavigatorFactory`
++ * to `useNavigationBuilder`, whatever navigator sits in between.
++ */
++const RouterOverrideContext = /*#__PURE__*/React.createContext(undefined);
++export default RouterOverrideContext;
+diff --git a/node_modules/@react-navigation/core/lib/module/createNavigatorFactory.js b/node_modules/@react-navigation/core/lib/module/createNavigatorFactory.js
+index f6f02ca..672fb50 100644
+--- a/node_modules/@react-navigation/core/lib/module/createNavigatorFactory.js
++++ b/node_modules/@react-navigation/core/lib/module/createNavigatorFactory.js
+@@ -1,4 +1,6 @@
++import * as React from 'react';
+ import Group from './Group';
++import RouterOverrideContext from './RouterOverrideContext';
+ import Screen from './Screen';
+ /**
+  * Higher order component to create a `Navigator` and `Screen` pair.
+@@ -8,12 +10,21 @@ import Screen from './Screen';
+  * @returns Factory method to create a `Navigator` and `Screen` pair.
+  */
+ export default function createNavigatorFactory(Navigator) {
++  const NavigatorWithRouter = _ref => {
++    let {
++      UNSTABLE_router,
++      ...rest
++    } = _ref;
++    return /*#__PURE__*/React.createElement(RouterOverrideContext.Provider, {
++      value: UNSTABLE_router
++    }, /*#__PURE__*/React.createElement(Navigator, rest));
++  };
+   return function () {
+     if (arguments[0] !== undefined) {
+       throw new Error("Creating a navigator doesn't take an argument. Maybe you are trying to use React Navigation 4 API? See https://reactnavigation.org/docs/hello-react-navigation for the latest API and guides.");
+     }
+     return {
+-      Navigator,
++      Navigator: NavigatorWithRouter,
+       Group,
+       Screen
+     };
+diff --git a/node_modules/@react-navigation/core/lib/module/useNavigationBuilder.js b/node_modules/@react-navigation/core/lib/module/useNavigationBuilder.js
+index 051520b..c9e500d 100644
+--- a/node_modules/@react-navigation/core/lib/module/useNavigationBuilder.js
++++ b/node_modules/@react-navigation/core/lib/module/useNavigationBuilder.js
+@@ -8,6 +8,7 @@ import NavigationHelpersContext from './NavigationHelpersContext';
+ import NavigationRouteContext from './NavigationRouteContext';
+ import NavigationStateContext from './NavigationStateContext';
+ import PreventRemoveProvider from './PreventRemoveProvider';
++import RouterOverrideContext from './RouterOverrideContext';
+ import Screen from './Screen';
+ import { PrivateValueStore } from './types';
+ import useChildListeners from './useChildListeners';
+@@ -129,14 +130,21 @@ export default function useNavigationBuilder(createRouter, options) {
+     screenListeners,
+     ...rest
+   } = options;
+-  const {
+-    current: router
+-  } = React.useRef(createRouter({
+-    ...rest,
+-    ...(route !== null && route !== void 0 && route.params && route.params.state == null && route.params.initial !== false && typeof route.params.screen === 'string' ? {
+-      initialRouteName: route.params.screen
+-    } : null)
+-  }));
++  const routerOverride = React.useContext(RouterOverrideContext);
++  const routerRef = React.useRef();
++  if (routerRef.current === undefined) {
++    const original = createRouter({
++      ...rest,
++      ...(route !== null && route !== void 0 && route.params && route.params.state == null && route.params.initial !== false && typeof route.params.screen === 'string' ? {
++        initialRouteName: route.params.screen
++      } : null)
++    });
++    routerRef.current = routerOverride != null ? {
++      ...original,
++      ...routerOverride(original)
++    } : original;
++  }
++  const router = routerRef.current;
+   const routeConfigs = getRouteConfigsFromChildren(children);
+   const screens = routeConfigs.reduce((acc, config) => {
+     if (config.props.name in acc) {
+@@ -438,7 +446,9 @@ export default function useNavigationBuilder(createRouter, options) {
+   });
+   const NavigationContent = useComponent(children => /*#__PURE__*/React.createElement(NavigationHelpersContext.Provider, {
+     value: navigation
+-  }, /*#__PURE__*/React.createElement(PreventRemoveProvider, null, children)));
++  }, /*#__PURE__*/React.createElement(PreventRemoveProvider, null, /*#__PURE__*/React.createElement(RouterOverrideContext.Provider, {
++    value: undefined
++  }, children))));
+   return {
+     state,
+     navigation,
+diff --git a/node_modules/@react-navigation/core/lib/typescript/src/types.d.ts b/node_modules/@react-navigation/core/lib/typescript/src/types.d.ts
+index e9dac63..30d6709 100644
+--- a/node_modules/@react-navigation/core/lib/typescript/src/types.d.ts
++++ b/node_modules/@react-navigation/core/lib/typescript/src/types.d.ts
+@@ -8,6 +8,11 @@ declare global {
+ }
+ type Keyof<T extends {}> = Extract<keyof T, string>;
+ export type DefaultNavigatorOptions<ParamList extends ParamListBase, State extends NavigationState, ScreenOptions extends {}, EventMap extends EventMapBase> = DefaultRouterOptions<Keyof<ParamList>> & {
++    /**
++     * [patch] Backport of React Navigation 7's prop: replace parts of the
++     * navigator's router. Receives the original router, returns the overrides.
++     */
++    UNSTABLE_router?: (original: any) => object;
+     /**
+      * Optional ID for the navigator. Can be used with `navigation.getParent(id)` to refer to a parent.
+      */
+diff --git a/node_modules/@react-navigation/core/src/RouterOverrideContext.tsx b/node_modules/@react-navigation/core/src/RouterOverrideContext.tsx
+new file mode 100644
+index 0000000..8d248ab
+--- /dev/null
++++ b/node_modules/@react-navigation/core/src/RouterOverrideContext.tsx
+@@ -0,0 +1,12 @@
++import * as React from 'react';
++
++/**
++ * [patch] Backport of React Navigation 7's `UNSTABLE_router` navigator prop.
++ * Carries the prop from the component returned by `createNavigatorFactory`
++ * to `useNavigationBuilder`, whatever navigator sits in between.
++ */
++const RouterOverrideContext = React.createContext<
++  ((original: any) => object) | undefined
++>(undefined);
++
++export default RouterOverrideContext;
+diff --git a/node_modules/@react-navigation/core/src/createNavigatorFactory.tsx b/node_modules/@react-navigation/core/src/createNavigatorFactory.tsx
+index e367956..139ac06 100644
+--- a/node_modules/@react-navigation/core/src/createNavigatorFactory.tsx
++++ b/node_modules/@react-navigation/core/src/createNavigatorFactory.tsx
+@@ -1,7 +1,8 @@
+ import type { NavigationState, ParamListBase } from '@react-navigation/routers';
+-import type * as React from 'react';
++import * as React from 'react';
+ 
+ import Group from './Group';
++import RouterOverrideContext from './RouterOverrideContext';
+ import Screen from './Screen';
+ import type { EventMapBase, TypedNavigator } from './types';
+ 
+@@ -18,6 +19,15 @@ export default function createNavigatorFactory<
+   EventMap extends EventMapBase,
+   NavigatorComponent extends React.ComponentType<any>
+ >(Navigator: NavigatorComponent) {
++  // [patch] created once per factory: takes UNSTABLE_router off the props and
++  // hands it to useNavigationBuilder through the context
++  const Component = Navigator as React.ComponentType<any>;
++  const NavigatorWithRouter = (({ UNSTABLE_router, ...rest }: any) => (
++    <RouterOverrideContext.Provider value={UNSTABLE_router}>
++      <Component {...rest} />
++    </RouterOverrideContext.Provider>
++  )) as unknown as NavigatorComponent;
++
+   return function <ParamList extends ParamListBase>(): TypedNavigator<
+     ParamList,
+     State,
+@@ -32,7 +42,7 @@ export default function createNavigatorFactory<
+     }
+ 
+     return {
+-      Navigator,
++      Navigator: NavigatorWithRouter,
+       Group,
+       Screen,
+     };
+diff --git a/node_modules/@react-navigation/core/src/types.tsx b/node_modules/@react-navigation/core/src/types.tsx
+index a00bfcb..e8254e7 100644
+--- a/node_modules/@react-navigation/core/src/types.tsx
++++ b/node_modules/@react-navigation/core/src/types.tsx
+@@ -25,6 +25,11 @@ export type DefaultNavigatorOptions<
+   ScreenOptions extends {},
+   EventMap extends EventMapBase
+ > = DefaultRouterOptions<Keyof<ParamList>> & {
++  /**
++   * [patch] Backport of React Navigation 7's prop: replace parts of the
++   * navigator's router. Receives the original router, returns the overrides.
++   */
++  UNSTABLE_router?: (original: any) => object;
+   /**
+    * Optional ID for the navigator. Can be used with `navigation.getParent(id)` to refer to a parent.
+    */
+diff --git a/node_modules/@react-navigation/core/src/useNavigationBuilder.tsx b/node_modules/@react-navigation/core/src/useNavigationBuilder.tsx
+index b1971ba..c6ae133 100644
+--- a/node_modules/@react-navigation/core/src/useNavigationBuilder.tsx
++++ b/node_modules/@react-navigation/core/src/useNavigationBuilder.tsx
+@@ -20,6 +20,7 @@ import NavigationHelpersContext from './NavigationHelpersContext';
+ import NavigationRouteContext from './NavigationRouteContext';
+ import NavigationStateContext from './NavigationStateContext';
+ import PreventRemoveProvider from './PreventRemoveProvider';
++import RouterOverrideContext from './RouterOverrideContext';
+ import Screen from './Screen';
+ import {
+   DefaultNavigatorOptions,
+@@ -276,8 +277,12 @@ export default function useNavigationBuilder<
+     | undefined;
+ 
+   const { children, screenListeners, ...rest } = options;
+-  const { current: router } = React.useRef<Router<State, any>>(
+-    createRouter({
++  // [patch] UNSTABLE_router: the override is applied once, when the router is created
++  const routerOverride = React.useContext(RouterOverrideContext);
++  const routerRef = React.useRef<Router<State, any>>();
++
++  if (routerRef.current === undefined) {
++    const original = createRouter({
+       ...(rest as unknown as RouterOptions),
+       ...(route?.params &&
+       route.params.state == null &&
+@@ -285,8 +290,15 @@ export default function useNavigationBuilder<
+       typeof route.params.screen === 'string'
+         ? { initialRouteName: route.params.screen }
+         : null),
+-    })
+-  );
++    });
++
++    routerRef.current =
++      routerOverride != null
++        ? ({ ...original, ...routerOverride(original) } as Router<State, any>)
++        : original;
++  }
++
++  const router = routerRef.current;
+ 
+   const routeConfigs = getRouteConfigsFromChildren<
+     State,
+@@ -715,7 +727,12 @@ export default function useNavigationBuilder<
+ 
+   const NavigationContent = useComponent((children: React.ReactNode) => (
+     <NavigationHelpersContext.Provider value={navigation}>
+-      <PreventRemoveProvider>{children}</PreventRemoveProvider>
++      <PreventRemoveProvider>
++        {/* [patch] nested navigators must not inherit this navigator's override */}
++        <RouterOverrideContext.Provider value={undefined}>
++          {children}
++        </RouterOverrideContext.Provider>
++      </PreventRemoveProvider>
+     </NavigationHelpersContext.Provider>
+   ));
+ 
