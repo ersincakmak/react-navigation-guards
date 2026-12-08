@@ -13,6 +13,7 @@
     "react-native",
     "react-navigation"
   ],
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ersincakmak/react-navigation-guards.git"

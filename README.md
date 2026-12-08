@@ -429,3 +429,7 @@ npm install
 npm test        # type-checks, builds (tsc → dist) and runs the tests with node:test
 npm pack        # creates a .tgz for a local install
 ```
+
+## License
+
+[MIT](LICENSE)
