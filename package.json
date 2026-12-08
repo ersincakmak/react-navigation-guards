@@ -64,10 +64,11 @@
     }
   },
   "devDependencies": {
+    "@react-navigation/routers": "^7.0.0",
     "@types/react": "^19.2.0",
     "react": "19.3.0",
     "react-native": "0.88.1",
-    "typescript": "^6.0.3",
-    "@react-navigation/routers": "^7.0.0"
+    "routers-v6": "npm:@react-navigation/routers@^6.1.9",
+    "typescript": "^6.0.3"
   }
 }

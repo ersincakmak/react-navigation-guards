@@ -52,14 +52,21 @@ type PathOf<ParamList> = keyof ParamList & string;
 /**
  * What happens when the screen a guard opens is already open in the stack
  * navigator that holds it (focused, or further down the stack):
- * - `navigate`: what React Navigation's NAVIGATE does (version 6: go back to
- *   it and swap its params). The default.
+ * - `navigate`: left to React Navigation's NAVIGATE. The default. Focused:
+ *   its params are swapped, it is not mounted again. Further down: version 6
+ *   goes back to it (closing the screens above) and swaps its params; version
+ *   7 leaves the stack as it is and opens a new one on top.
+ * - `update`: go back to it and swap its params; it is not mounted again.
  * - `replace`: go back to it, then replace it with a new route (new key): the
  *   screen mounts again with the new params.
  * - `keep`: go back to it and leave it as it is (params unchanged). When it
  *   is the focused screen, nothing changes at all.
+ * - `push`: leave it (and the screens above it) alone and open a new one on top.
+ *
+ * "Go back to it" closes the screens above it. Every mode but `navigate`
+ * gives the same result on React Navigation 6 and 7.
  */
-export type OpenMode = 'navigate' | 'replace' | 'keep';
+export type OpenMode = 'navigate' | 'update' | 'replace' | 'keep' | 'push';
 
 /** What `ifOpen` is told when the screen is already open. */
 export interface OpenScreen<Params = Record<string, unknown> | undefined> {
@@ -71,6 +78,13 @@ export interface OpenScreen<Params = Record<string, unknown> | undefined> {
   openParams: Params;
   /** `params` and `openParams` hold the same values (deep, `undefined` values ignored). */
   sameParams: boolean;
+  /** The open route is the focused one of its stack (false: it is further down). */
+  focused: boolean;
+  /**
+   * Names of the screens above it, bottom to top (empty when `focused`):
+   * `update`, `replace` and `keep` close them, `push` keeps them.
+   */
+  above: readonly string[];
 }
 
 /** A fixed mode, or one chosen from the open route (e.g. `replace` only when the params changed). */
@@ -91,10 +105,16 @@ export type RedirectArgs<ParamList> = {
   [Path in PathOf<ParamList>]: RedirectArgsFor<ParamList, Path>;
 }[PathOf<ParamList>];
 
-/** `[path, params, options]` of one screen (`redirect` is generic over it, so `ifOpen` gets typed params). */
-export type RedirectArgsFor<ParamList, Path extends PathOf<ParamList>> = undefined extends ParamList[Path]
-  ? [path: Path, params?: ParamList[Path], options?: OpenOptions<ParamList[Path]>]
-  : [path: Path, params: ParamList[Path], options?: OpenOptions<ParamList[Path]>];
+/**
+ * `[path, params, options]` of one screen (`redirect` is generic over it, so
+ * `ifOpen` gets typed params). Distributes over a union of paths: each member
+ * keeps its own params, so a required one cannot be left out.
+ */
+export type RedirectArgsFor<ParamList, Path extends PathOf<ParamList>> = Path extends unknown
+  ? undefined extends ParamList[Path]
+    ? [path: Path, params?: ParamList[Path], options?: OpenOptions<ParamList[Path]>]
+    : [path: Path, params: ParamList[Path], options?: OpenOptions<ParamList[Path]>]
+  : never;
 
 export type GuardOutcome<ParamList = AnyGuardParamList, Path extends keyof ParamList = keyof ParamList> =
   | { kind: 'proceed'; params?: ParamList[Path]; ifOpen?: IfOpen<ParamList[Path]> }

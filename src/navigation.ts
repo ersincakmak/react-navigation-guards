@@ -367,16 +367,16 @@ function intercept(guards: NavigationGuards, action: NavigationActionLike, state
  * (keys holding `undefined` count as absent), dates by time, anything else
  * with Object.is. `undefined` params equal `{}`.
  */
-export function equalParams(a: unknown, b: unknown, depth = 0): boolean {
+export function equalParams(a: unknown, b: unknown): boolean {
+  return equalValues(a ?? {}, b ?? {}, 0);
+}
+
+function equalValues(a: unknown, b: unknown, depth: number): boolean {
   if (Object.is(a, b)) {
     return true;
   }
   if (depth > 32) {
     return false;
-  }
-  if (depth === 0) {
-    a ??= {};
-    b ??= {};
   }
   if (a instanceof Date && b instanceof Date) {
     return a.getTime() === b.getTime();
@@ -386,7 +386,7 @@ export function equalParams(a: unknown, b: unknown, depth = 0): boolean {
       Array.isArray(a) &&
       Array.isArray(b) &&
       a.length === b.length &&
-      a.every((item, i) => equalParams(item, b[i], depth + 1))
+      a.every((item, i) => equalValues(item, b[i], depth + 1))
     );
   }
   if (!isPlainObject(a) || !isPlainObject(b)) {
@@ -396,7 +396,7 @@ export function equalParams(a: unknown, b: unknown, depth = 0): boolean {
   const keys = keysOf(a);
   return (
     keys.length === keysOf(b).length &&
-    keys.every((k) => Object.prototype.hasOwnProperty.call(b, k) && equalParams(a[k], b[k], depth + 1))
+    keys.every((k) => Object.prototype.hasOwnProperty.call(b, k) && equalValues(a[k], b[k], depth + 1))
   );
 }
 
@@ -424,9 +424,10 @@ let routeSeq = 0;
 const newRouteKey = (name: string) => `${name}-guard-${(routeSeq++).toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
 /**
- * Index of the route a NAVIGATE to `name` would go to, the way StackRouter
- * finds it: by `getId` when the screen has one, else the focused route when
- * it has that name, else the last route with that name. -1: not open.
+ * Index of the open route of `name` in this stack: the one matching `getId`
+ * when the screen has one, else the focused route when it has that name, else
+ * the last route with that name. -1: not open. (React Navigation 7's own
+ * NAVIGATE only looks at the focused route; `ifOpen` is told which case it is.)
  */
 function openRouteIndex(state: StackStateLike, name: string, params: object | undefined, options?: RouterOptionsLike): number {
   const getId = options?.routeGetIdList?.[name];
@@ -452,9 +453,13 @@ function openRouteIndex(state: StackStateLike, name: string, params: object | un
  * to a screen that is already open in this stack. Returns the next state, or
  * `undefined` to let the router handle the action as usual (`navigate`, the
  * screen is not open here, not a stack, no `ifOpen`).
+ *
+ * The state is built here instead of dispatching POP_TO / REPLACE, so every
+ * mode but `navigate` gives the same result on React Navigation 6 and 7.
  */
 function openExisting(
   guards: NavigationGuards,
+  router: RouterLike,
   state: StackStateLike | undefined,
   action: NavigationActionLike,
   options?: RouterOptionsLike,
@@ -476,6 +481,7 @@ function openExisting(
     return undefined;
   }
   const route = state.routes[index];
+  const focusedIndex = state.index ?? state.routes.length - 1;
   const initialParams = options?.routeParamList?.[name];
   const params = initialParams !== undefined ? { ...initialParams, ...payload.params } : payload.params;
 
@@ -483,7 +489,14 @@ function openExisting(
   try {
     mode =
       typeof ifOpen === 'function'
-        ? ifOpen({ path: name, params, openParams: route.params, sameParams: equalParams(params, route.params) })
+        ? ifOpen({
+            path: name,
+            params,
+            openParams: route.params,
+            sameParams: equalParams(params, route.params),
+            focused: index === focusedIndex,
+            above: state.routes.slice(index + 1).map((r) => r.name),
+          })
         : ifOpen;
   } catch (error) {
     reportCallbackError(error);
@@ -491,17 +504,24 @@ function openExisting(
   }
 
   const below = state.routes.slice(0, index);
-  if (mode === 'keep') {
-    const focusedIndex = state.index ?? state.routes.length - 1;
-    return focusedIndex === index && state.routes.length === index + 1
-      ? state
-      : { ...state, index, routes: [...below, route] };
+  const path = payload.path !== undefined ? { path: payload.path } : null;
+  switch (mode) {
+    case 'keep':
+      return focusedIndex === index && state.routes.length === index + 1
+        ? state
+        : { ...state, index, routes: [...below, route] };
+    case 'update':
+      return { ...state, index, routes: [...below, { ...route, params, ...path }] };
+    case 'replace':
+      return { ...state, index, routes: [...below, { key: newRouteKey(name), name, params, ...path }] };
+    case 'push':
+      return (
+        router.getStateForAction(state, { type: 'PUSH', payload: { name, params: payload.params } }, options) ??
+        undefined
+      );
+    default:
+      return undefined;
   }
-  if (mode === 'replace') {
-    const fresh = { key: newRouteKey(name), name, params, ...(payload.path !== undefined ? { path: payload.path } : null) };
-    return { ...state, index, routes: [...below, fresh] };
-  }
-  return undefined;
 }
 
 function overridesOf(guards: NavigationGuards, router: RouterLike): RouterLike {
@@ -511,7 +531,7 @@ function overridesOf(guards: NavigationGuards, router: RouterLike): RouterLike {
     getStateForAction: (state, action, options) =>
       intercept(guards, action, state)
         ? state
-        : (openExisting(guards, state, action, options) ?? router.getStateForAction(state, action, options)),
+        : (openExisting(guards, router, state, action, options) ?? router.getStateForAction(state, action, options)),
   };
   if (router.getInitialState) {
     overrides.getInitialState = (options) => focusFirstAllowed(guards, router.getInitialState!(options));

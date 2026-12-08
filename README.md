@@ -366,33 +366,53 @@ fail **closed**: nothing opens and `onFailed({ reason })` is called
 
 ### When the screen is already open
 
-The screen a guard opens may already be open: the focused one (a deeplink to the screen the user is on, with other
-params) or one further down the stack. React Navigation's `navigate` then goes back to it and only swaps its params;
-the screen is not mounted again, so whatever it built from the old params on mount (a form, a title, a request)
-stays. `ifOpen` lets the guard decide, for this one outcome:
+The screen a guard opens may already be open in its stack: as the focused screen (a deeplink to the screen the user
+is on, with other params) or further down. Left to React Navigation's `navigate`, the open screen is not mounted
+again, so whatever it built from the old params on mount (a form, a title, a request) stays. What happens to a screen
+further down also differs between versions. `ifOpen` lets the guard decide, for this one outcome:
 
 ```ts
 guards.beforeEnter('loan-application', ({ params, redirect }) =>
   redirect('loan-form', { module: params.module }, {
-    ifOpen: ({ sameParams }) => (sameParams ? 'keep' : 'replace'),
+    ifOpen: ({ focused, sameParams }) => {
+      if (!focused) return 'push';            // leave the stack alone, open a new one on top
+      return sameParams ? 'keep' : 'replace'; // on it already: mount it again only for new params
+    },
   }),
 );
 ```
 
-| `ifOpen` | The open screen |
-| --- | --- |
-| `'navigate'` _(default)_ | What `navigate` does in your React Navigation version (6: goes back to it, params swapped, not mounted again) |
-| `'replace'` | Gone back to, then replaced by a new route (new key): it mounts again with the new params |
-| `'keep'` | Gone back to and left as it is (params unchanged). When it is the focused screen, nothing happens at all |
-| `(screen) => mode` | Chosen per case. `screen`: `{ path, params, openParams, sameParams }`; return `undefined` for `navigate` |
+| `ifOpen` | It is the focused screen | It is further down the stack |
+| --- | --- | --- |
+| `'navigate'` _(default)_ | Params swapped, not mounted again | React Navigation 6: gone back to, params swapped. React Navigation 7: stays where it is, a new one opens on top |
+| `'update'` | Params swapped, not mounted again | Gone back to, params swapped, not mounted again |
+| `'replace'` | Replaced by a new route (new key): mounts again with the new params | Gone back to, then replaced: mounts again with the new params |
+| `'keep'` | Nothing happens at all | Gone back to and left as it is (params unchanged) |
+| `'push'` | Stays, a second one opens on top | Stays where it is, a new one opens on top |
 
-- **Further down the stack:** the screens above it are closed first (gone back to it), then the mode applies; with
-  `replace` the screen below them is the one that mounts again.
+"Gone back to" closes the screens above it. Every mode but `'navigate'` gives the same result on React Navigation 6
+and 7; `'navigate'` is whatever your version's `navigate` does.
+
+Instead of a fixed mode, `ifOpen` can be a function that chooses per case (return `undefined` for `'navigate'`). It
+is told about the open screen:
+
+| Field | |
+| --- | --- |
+| `path` | The screen |
+| `params` | The params it is being opened with (merged over the screen's `initialParams`, as the router would) |
+| `openParams` | The params of the route that is open |
+| `sameParams` | `params` and `openParams` hold the same values |
+| `focused` | It is the focused screen of its stack; `false`: it is further down |
+| `above` | Names of the screens above it, bottom to top (empty when `focused`): `'update'`, `'replace'` and `'keep'` close them |
+
 - **`sameParams`** compares the values, not the objects: plain objects and arrays deeply, dates by time, anything
-  else with `Object.is`; keys holding `undefined` count as absent, and the screen's `initialParams` are merged in
-  first, as the router does. The same comparison is exported as `equalParams(a, b)`.
-- **Which route is "the open one"** is found the way the stack router finds it: by the screen's `getId` when it has
-  one, else the focused route, else the last route of that name.
+  else with `Object.is`; keys holding `undefined` count as absent. The same comparison is exported as
+  `equalParams(a, b)`.
+- **Which route is "the open one":** the one matching the screen's `getId` when it has one, else the focused route
+  when it is this screen, else the last route of this screen in the stack. When the screen is not open, it opens as
+  usual and `ifOpen` is not consulted.
+- **`focused`** is about the stack that holds the screen, not about the whole app: the stack itself may sit in a tab
+  that is not selected.
 - `proceed` uses its own `ifOpen`; without one, the `ifOpen` of the redirect that led to this screen applies. A
   further redirect uses its own.
 - It applies when the screen is opened with `navigate`: redirect targets, deeplinks and replayed `navigate` calls.
@@ -401,7 +421,7 @@ guards.beforeEnter('loan-application', ({ params, redirect }) =>
   params object the guards dispatch, so a custom `navigate` option keeps it as long as it passes that object on as
   the innermost params (as it should).
 - An `ifOpen` function runs inside the router: keep it fast and pure. If it throws, the error is logged and
-  `navigate` applies.
+  `'navigate'` applies.
 
 ## API
 

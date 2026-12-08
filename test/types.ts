@@ -43,13 +43,19 @@ guards.beforeEnter('loan', async ({ params, path, proceed, redirect, block }) =>
   });
   proceed(params, { ifOpen: ({ params: next }) => (next.from ? 'replace' : 'navigate') });
   // @ts-expect-error not an open mode
-  redirect('loan-status', { id: 1 }, { ifOpen: 'push' });
+  redirect('loan-status', { id: 1 }, { ifOpen: 'reset' });
   // @ts-expect-error the params of `loan-status` have no `from`
   redirect('loan-status', { id: 1 }, { ifOpen: ({ params: next }) => (next.from ? 'keep' : 'replace') });
   // @ts-expect-error params are still required with options
   redirect('loan-status', undefined, { ifOpen: 'replace' });
   // @ts-expect-error `ifOpen` of `loan` gets the params of `loan`
   proceed(params, { ifOpen: ({ params: next }) => (next.id ? 'keep' : 'replace') });
+  redirect('loan-status', { id: 1 }, {
+    ifOpen: ({ focused, above }) => (focused ? 'update' : above.includes('home') ? 'push' : 'keep'),
+  });
+  const either = 'home' as 'home' | 'loan-status';
+  // @ts-expect-error a union of paths: `loan-status` requires params
+  redirect(either);
 
   return proceed({ from: 'check' });
 });
