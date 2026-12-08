@@ -35,6 +35,8 @@ export type {
   GuardOutcome,
   GuardParamList,
   RedirectArgs,
+  RedirectMode,
+  RedirectOptions,
   ScreenParamList,
   GuardRequest,
   Guard,

@@ -496,7 +496,8 @@ export interface NavigationCommitterOptions {
   /**
    * How to open a path that has no held action to replay (redirect target,
    * deeplink). `params` is the cleared object: pass it on as the innermost
-   * params. Default: dispatch NAVIGATE(path, params).
+   * params. Default: dispatch NAVIGATE(path, params). Not called for a redirect
+   * with `{ as: 'push' | 'replace' }`: that one is dispatched as PUSH / REPLACE.
    */
   navigate?: (path: string, params: Record<string, unknown>, commit: GuardCommit) => void;
   readyPollMs?: number;
@@ -511,7 +512,9 @@ export interface NavigationCommitterOptions {
 
 /**
  * The usual committer: replay the held action when the requested screen opens
- * (push stays push, replace stays replace), otherwise navigate to the final path.
+ * (push stays push, replace stays replace); for a redirect with
+ * `{ as: 'push' | 'replace' }` dispatch PUSH / REPLACE of the target; otherwise
+ * navigate to the final path.
  *
  * Only for wiring it by hand: `createNavigationGuards({ navigationRef })` does this for you.
  *
@@ -540,6 +543,11 @@ export function createNavigationCommitter({
     whenReady(() => {
       if (commit.action && !commit.redirected) {
         dispatch(withTargetParams(commit.action, commit.params, commit.path, guards?.carryClearance));
+      } else if (commit.as) {
+        dispatch({
+          type: commit.as === 'push' ? 'PUSH' : 'REPLACE',
+          payload: { name: commit.path, params: commit.params },
+        });
       } else {
         navigate(commit.path, commit.params, commit);
       }

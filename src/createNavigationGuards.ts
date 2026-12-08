@@ -17,6 +17,7 @@ import type {
   NavigationActionLike,
   NavigationRefLike,
   PendingGuard,
+  RedirectMode,
 } from './types';
 
 const isDev = (): boolean => typeof process === 'undefined' || process.env?.NODE_ENV !== 'production';
@@ -220,7 +221,7 @@ export function createNavigationGuards<ParamList extends GuardParamList<ParamLis
 
     async resolve(path, params, { source, controller = new AbortController() }) {
       const { signal } = controller;
-      let current = { path, params };
+      let current: { path: string; params: object | undefined; as?: RedirectMode } = { path, params };
       const visited = new Set<string>();
       let redirects = 0;
 
@@ -230,7 +231,13 @@ export function createNavigationGuards<ParamList extends GuardParamList<ParamLis
         }
         const entry = guardsByPath.get(current.path);
         if (!entry) {
-          return { kind: 'open', ...current, redirected: current.path !== path };
+          return {
+            kind: 'open',
+            path: current.path,
+            params: current.params,
+            redirected: current.path !== path,
+            ...(current.as ? { as: current.as } : null),
+          };
         }
         if (visited.has(current.path)) {
           warn(`redirect loop: ${[...visited, current.path].join(' → ')}`);
@@ -276,6 +283,7 @@ export function createNavigationGuards<ParamList extends GuardParamList<ParamLis
               path: current.path,
               params: outcome.params ?? current.params,
               redirected: current.path !== path,
+              ...(current.as ? { as: current.as } : null),
             };
           case 'redirect':
             if (!access.isAllowed(outcome.path) || !canOpen(outcome.path)) {
@@ -286,7 +294,7 @@ export function createNavigationGuards<ParamList extends GuardParamList<ParamLis
               warn(`more than ${maxRedirects} redirects: ${[...visited, outcome.path].join(' → ')}`);
               return { kind: 'failed', path: outcome.path, reason: 'redirect-loop' };
             }
-            current = { path: outcome.path, params: outcome.params };
+            current = { path: outcome.path, params: outcome.params, as: outcome.as };
             break;
           case 'block':
             return { kind: 'blocked', path: current.path, message: outcome.message };
@@ -328,6 +336,7 @@ export function createNavigationGuards<ParamList extends GuardParamList<ParamLis
             path: result.path,
             params: guards.clearedParams(result.params, result.path),
             redirected: result.redirected,
+            ...(result.as ? { as: result.as } : null),
             requestedPath: path,
             source,
             action,

@@ -49,16 +49,38 @@ export type AnyGuardParamList = Record<string, Record<string, unknown> | undefin
 
 type PathOf<ParamList> = keyof ParamList & string;
 
-/** `[path, params]` of every screen; `params` is required exactly when the screen requires them. */
+/**
+ * How a redirect target is opened. Default (`undefined`): NAVIGATE, which goes
+ * back to the target when it is already open and only swaps its params.
+ * - `push`: PUSH a new route on top, even when the target is already open.
+ * - `replace`: REPLACE the focused route of the stack that holds the target.
+ */
+export type RedirectMode = 'push' | 'replace';
+
+export interface RedirectOptions {
+  as?: RedirectMode;
+}
+
+/**
+ * `[path, params, options]` of every screen; `params` is required exactly when
+ * the screen requires them.
+ */
 export type RedirectArgs<ParamList> = {
   [Path in PathOf<ParamList>]: undefined extends ParamList[Path]
-    ? [path: Path, params?: ParamList[Path]]
-    : [path: Path, params: ParamList[Path]];
+    ? [path: Path, params?: ParamList[Path], options?: RedirectOptions]
+    : [path: Path, params: ParamList[Path], options?: RedirectOptions];
 }[PathOf<ParamList>];
 
 export type GuardOutcome<ParamList = AnyGuardParamList, Path extends keyof ParamList = keyof ParamList> =
   | { kind: 'proceed'; params?: ParamList[Path] }
-  | { [Target in PathOf<ParamList>]: { kind: 'redirect'; path: Target; params?: ParamList[Target] } }[PathOf<ParamList>]
+  | {
+      [Target in PathOf<ParamList>]: {
+        kind: 'redirect';
+        path: Target;
+        params?: ParamList[Target];
+        as?: RedirectMode;
+      };
+    }[PathOf<ParamList>]
   | { kind: 'block'; message?: string };
 
 export interface GuardContext<ParamList = AnyGuardParamList, Path extends keyof ParamList = keyof ParamList> {
@@ -77,7 +99,11 @@ export interface GuardContext<ParamList = AnyGuardParamList, Path extends keyof 
 
   /** Open this screen. `params` replaces the caller's params when given. */
   proceed(params?: ParamList[Path]): GuardOutcome<ParamList, Path>;
-  /** Open another screen instead (its own guard runs too). Path and params are checked against the param list. */
+  /**
+   * Open another screen instead (its own guard runs too). Path and params are
+   * checked against the param list. `{ as: 'push' | 'replace' }` opens it with
+   * PUSH / REPLACE instead of NAVIGATE.
+   */
   redirect(...args: RedirectArgs<ParamList>): GuardOutcome<ParamList, Path>;
   /** Open nothing. `message` is handed to `onBlocked`. */
   block(message?: string): GuardOutcome<ParamList, Path>;
@@ -95,8 +121,11 @@ export interface GuardOptions {
 export type GuardFailureReason = 'error' | 'timeout' | 'redirect-loop' | 'no-outcome';
 
 export type GuardResult =
-  /** Open `path` with `params`. `redirected` ⇒ it is not the path that was requested. */
-  | { kind: 'open'; path: string; params: object | undefined; redirected: boolean }
+  /**
+   * Open `path` with `params`. `redirected` ⇒ it is not the path that was
+   * requested; `as` ⇒ the redirect that led here asked for PUSH / REPLACE.
+   */
+  | { kind: 'open'; path: string; params: object | undefined; redirected: boolean; as?: RedirectMode }
   /** A guard said no. */
   | { kind: 'blocked'; path: string; message?: string }
   /** A redirect pointed at a screen `canOpen` refuses. */
@@ -120,6 +149,11 @@ export interface GuardCommit {
   /** Final params, already cleared for the router guard. Dispatch this very object. */
   params: Record<string, unknown>;
   redirected: boolean;
+  /**
+   * Set when the redirect that led to `path` asked for `{ as: 'push' | 'replace' }`:
+   * the committer dispatches PUSH / REPLACE instead of calling `navigate`.
+   */
+  as?: RedirectMode;
   requestedPath: string;
   source: NavigationSource;
   /** The held router action, to be replayed as it was. */
@@ -170,7 +204,8 @@ export interface NavigationGuardsOptions<ParamList = AnyGuardParamList> {
    * replay (a redirect target, a deeplink). `params` is the cleared object:
    * pass it on as the innermost params. Default: NAVIGATE to
    * `registry.toRoute(path, params)`; without a registry NAVIGATE(path, params),
-   * which only reaches screens of the root navigator.
+   * which only reaches screens of the root navigator. Not called for a redirect
+   * with `{ as: 'push' | 'replace' }`: that one is dispatched as PUSH / REPLACE.
    */
   navigate?: (path: keyof ParamList & string, params: Record<string, unknown>, commit: GuardCommit) => void;
   /**

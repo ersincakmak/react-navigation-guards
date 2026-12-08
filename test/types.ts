@@ -33,6 +33,12 @@ guards.beforeEnter('loan', async ({ params, path, proceed, redirect, block }) =>
   redirect('loan-status', { id: '1' });
   // @ts-expect-error `home` takes no params
   redirect('home', { id: 1 });
+  redirect('home', undefined, { as: 'push' });
+  redirect('loan-status', { id: 1 }, { as: 'replace' });
+  // @ts-expect-error not an open mode
+  redirect('loan-status', { id: 1 }, { as: 'reset' });
+  // @ts-expect-error params still required with options
+  redirect('loan-status', undefined, { as: 'push' });
   // @ts-expect-error not the params of `loan`
   proceed({ id: 1 });
 

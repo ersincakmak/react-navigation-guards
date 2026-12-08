@@ -152,6 +152,27 @@ describe('outcomes', () => {
     assert.deepEqual(commits[0].params, { id: 7, checked: true });
   });
 
+  it('redirect { as }: carried to the commit, through the target guard', async () => {
+    guards.beforeEnter('loan', () => redirect('loan-form', { module: 'edu' }, { as: 'replace' }));
+    guards.beforeEnter('loan-form', ({ params }) => proceed({ ...params, checked: true }));
+    guards.beforeEnter('card', (ctx) => ctx.redirect('card-form', undefined, { as: 'push' }));
+    await go();
+    await go('card');
+    assert.equal(commits[0].path, 'loan-form');
+    assert.equal(commits[0].as, 'replace');
+    assert.deepEqual(commits[0].params, { module: 'edu', checked: true });
+    assert.equal(commits[1].path, 'card-form');
+    assert.equal(commits[1].as, 'push');
+  });
+
+  it('redirect { as }: a further redirect uses its own mode, none by default', async () => {
+    guards.beforeEnter('loan', () => redirect('loan-form', undefined, { as: 'push' }));
+    guards.beforeEnter('loan-form', () => redirect('loan-status', { id: 1 }));
+    await go();
+    assert.equal(commits[0].path, 'loan-status');
+    assert.equal('as' in commits[0], false);
+  });
+
   it('the guard context carries proceed / redirect / block', async () => {
     guards.beforeEnter('loan', (ctx) => ctx.redirect('loan-status', { id: 7 }));
     guards.beforeEnter('loan-status', ({ params, proceed: open }) => open({ ...params, checked: true }));
@@ -272,6 +293,41 @@ describe('deeplink and committer', () => {
     assert.equal(dispatched[0].type, 'REPLACE');
     assert.equal(dispatched[0].payload.params, params);
     assert.deepEqual(dispatched[1], { type: 'NAVIGATE', payload: { name: 'status', params } });
+  });
+
+  it('committer dispatches PUSH / REPLACE for a redirect with { as }, without navigate', () => {
+    const dispatched = [];
+    const navigated = [];
+    const commit = createNavigationCommitter({
+      dispatch: (a) => dispatched.push(a),
+      navigate: (path) => navigated.push(path),
+    });
+    const params = guards.clearedParams({ a: 1 });
+    const base = { params, redirected: true, requestedPath: 'loan', source: 'deeplink' };
+    commit({ ...base, path: 'form', as: 'push' });
+    commit({ ...base, path: 'form', as: 'replace',
+             source: 'navigation', action: { type: 'NAVIGATE', payload: { name: 'loan' } } });
+    commit({ ...base, path: 'status' });
+    assert.deepEqual(dispatched, [
+      { type: 'PUSH', payload: { name: 'form', params } },
+      { type: 'REPLACE', payload: { name: 'form', params } },
+    ]);
+    assert.equal(dispatched[0].payload.params, params);
+    assert.deepEqual(navigated, ['status']);
+  });
+
+  it('a PUSH from redirect { as } passes the router guard of the target', async () => {
+    guards.beforeEnter('loan', () => redirect('loan-form', { module: 'edu' }, { as: 'push' }));
+    guards.beforeEnter('loan-form', ({ params }) => proceed(params));
+    const dispatched = [];
+    guards.setCommitter(createNavigationCommitter({ dispatch: (a) => dispatched.push(a) }));
+    const open = { index: 0, routes: [{ name: 'loan-form', params: { module: 'personal' } }] };
+    assert.equal(router.getStateForAction(open, { type: 'NAVIGATE', payload: { name: 'loan' } }, {}), open);
+    await flush();
+    assert.equal(dispatched[0].type, 'PUSH');
+    const next = router.getStateForAction(open, dispatched[0], {});
+    assert.deepEqual(names(next), ['loan-form', 'loan-form']);
+    assert.deepEqual(next.routes[1].params, { module: 'edu' });
   });
 
   it('committer waits until navigation is ready', () => {

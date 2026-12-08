@@ -190,7 +190,8 @@ yet, the screen opens without its pre-open check. When you add a navigator, add 
 are not looked up in the access map for actions; do not put navigator names in the map.
 
 To open screens differently, pass `navigate: (path, params, commit) => …` (`params` is the cleared object: pass it on
-as the innermost params unchanged).
+as the innermost params unchanged). It applies to every redirect target and deeplink; to open one redirect with
+`PUSH` / `REPLACE`, use `redirect(path, params, { as })` instead (see "How a redirect target opens").
 
 To wire it by hand without the ref:
 `guards.setCommitter(createNavigationCommitter({ dispatch, isReady, navigate, guards }))`.
@@ -345,7 +346,7 @@ What it returns (using the functions from the context):
 | Outcome | Effect |
 | --- | --- |
 | `proceed(params?)` | The screen opens. Given `params`, it opens with them (data the check fetched); typed as this screen's params |
-| `redirect(path, params?)` | Another screen opens instead; `canOpen` and the target's own guard apply too. `path` must be a screen of the list and `params` that screen's params (required when the screen requires them) |
+| `redirect(path, params?, { as? })` | Another screen opens instead; `canOpen` and the target's own guard apply too. `path` must be a screen of the list and `params` that screen's params (required when the screen requires them). `as` chooses how it opens (below) |
 | `block(message?)` | Nothing opens; `onBlocked` is called |
 
 ```ts
@@ -356,6 +357,33 @@ guards.beforeEnter('loan-application', ({ redirect }) => {
   redirect('loan-application-status', { id: '7' }); // ✗ id: number
 });
 ```
+
+### How a redirect target opens
+
+By default a redirect target is opened with `NAVIGATE`. When the target is already open, React Navigation goes back
+to that route and only swaps its params: the screen is not mounted again, so state it built from the old params
+(a form, a title set on mount) stays. When a guard needs a fresh screen, it says so on that redirect:
+
+```ts
+guards.beforeEnter('loan-application', ({ params, redirect }) =>
+  redirect('loan-form', { module: params.module }, { as: 'replace' }),
+);
+```
+
+| `as` | Dispatched | Result |
+| --- | --- | --- |
+| _(omitted)_ | `NAVIGATE` | Goes to the target, or back to it when it is already open (params replaced, not remounted) |
+| `'push'` | `PUSH` | A new route on top, also when the target is already open; the old one stays below it |
+| `'replace'` | `REPLACE` | The focused route of the stack that holds the target is replaced by a new one |
+
+The choice belongs to that one redirect; other guards keep opening with `NAVIGATE`, and the target's own guard
+still runs. When the target's guard redirects again, that redirect's own `as` applies.
+
+- `PUSH` and `REPLACE` are stack actions. They are dispatched with the target's own name and reach the stack that
+  holds it through the focused navigators (an unfocused nested stack is not entered; the `registry` and the
+  `navigate` option are not used for them).
+- `REPLACE` replaces whatever is focused in that stack. From a tab inside the stack, that is the tab navigator's
+  route: use `'replace'` when the screen being left is a screen of the same stack, `'push'` otherwise.
 
 The type of `params` is a declaration, like `route.params`: values that come from a deeplink are not validated at
 runtime.
