@@ -25,5 +25,9 @@
   },
   "devDependencies": {
     "patch-package": "^8.0.1"
+  },
+  "overrides": {
+    "decode-uri-component": "^0.5.1",
+    "minimatch": "^11.0.8"
   }
 }
