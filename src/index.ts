@@ -23,6 +23,7 @@ export {
   unguardedRouteIn,
   withNavigationGuards,
   withTargetParams,
+  equalParams,
   type NavigationCommitterOptions,
   type StateLike,
 } from './navigation';
@@ -35,6 +36,7 @@ export type {
   GuardOutcome,
   GuardParamList,
   RedirectArgs,
+  RedirectArgsFor,
   ScreenParamList,
   GuardRequest,
   Guard,
@@ -44,4 +46,8 @@ export type {
   NavigationActionLike,
   NavigationRefLike,
   PendingGuard,
+  OpenMode,
+  OpenOptions,
+  OpenScreen,
+  IfOpen,
 } from './types';

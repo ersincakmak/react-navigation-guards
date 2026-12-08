@@ -17,6 +17,7 @@ import type {
   NavigationActionLike,
   NavigationRefLike,
   PendingGuard,
+  IfOpen,
 } from './types';
 
 const isDev = (): boolean => typeof process === 'undefined' || process.env?.NODE_ENV !== 'production';
@@ -126,6 +127,11 @@ export interface NavigationGuards<ParamList = AnyGuardParamList> {
   carryClearance(from: object, to: object): void;
   /** Is this a cleared params object (with `path`: cleared for that screen)? */
   isCleared(params: unknown, path?: string): boolean;
+  /**
+   * The `ifOpen` a guard gave for the screen opened with this cleared params
+   * object (router guard side: applied when it arrives with a NAVIGATE).
+   */
+  ifOpenOf(params: unknown): IfOpen<any> | undefined;
   /** True when opening `path` with these params must first go through its guard. */
   needsCheck(path: string, params: unknown): boolean;
   /** Is `path` a navigator, according to the `registry`? `undefined`: no registry says. */
@@ -164,10 +170,16 @@ export function createNavigationGuards<ParamList extends GuardParamList<ParamLis
   // a URL cannot forge it, and it survives nested `{ screen, params }` hand-down.
   // The value is the path it was cleared for (undefined: any path).
   const cleared = new WeakMap<object, string | undefined>();
+  // `ifOpen` of a guard outcome, on the same params object as its clearance.
+  const ifOpenByParams = new WeakMap<object, IfOpen<any>>();
   const held = new WeakSet<object>();
   const carryClearance = (from: object, to: object) => {
     if (cleared.has(from)) {
       cleared.set(to, cleared.get(from));
+    }
+    const ifOpen = ifOpenByParams.get(from);
+    if (ifOpen) {
+      ifOpenByParams.set(to, ifOpen);
     }
   };
   const listeners = new Set<(pending: PendingGuard | null) => void>();
@@ -220,7 +232,8 @@ export function createNavigationGuards<ParamList extends GuardParamList<ParamLis
 
     async resolve(path, params, { source, controller = new AbortController() }) {
       const { signal } = controller;
-      let current = { path, params };
+      // `ifOpen`: from the redirect that led to `current` (a proceed may give its own).
+      let current: { path: string; params: object | undefined; ifOpen?: IfOpen<any> } = { path, params };
       const visited = new Set<string>();
       let redirects = 0;
 
@@ -230,7 +243,13 @@ export function createNavigationGuards<ParamList extends GuardParamList<ParamLis
         }
         const entry = guardsByPath.get(current.path);
         if (!entry) {
-          return { kind: 'open', ...current, redirected: current.path !== path };
+          return {
+            kind: 'open',
+            path: current.path,
+            params: current.params,
+            redirected: current.path !== path,
+            ...(current.ifOpen ? { ifOpen: current.ifOpen } : null),
+          };
         }
         if (visited.has(current.path)) {
           warn(`redirect loop: ${[...visited, current.path].join(' → ')}`);
@@ -270,13 +289,16 @@ export function createNavigationGuards<ParamList extends GuardParamList<ParamLis
         }
 
         switch (outcome?.kind) {
-          case 'proceed':
+          case 'proceed': {
+            const ifOpen = outcome.ifOpen ?? current.ifOpen;
             return {
               kind: 'open',
               path: current.path,
               params: outcome.params ?? current.params,
               redirected: current.path !== path,
+              ...(ifOpen ? { ifOpen } : null),
             };
+          }
           case 'redirect':
             if (!access.isAllowed(outcome.path) || !canOpen(outcome.path)) {
               return { kind: 'denied', path: outcome.path };
@@ -286,7 +308,7 @@ export function createNavigationGuards<ParamList extends GuardParamList<ParamLis
               warn(`more than ${maxRedirects} redirects: ${[...visited, outcome.path].join(' → ')}`);
               return { kind: 'failed', path: outcome.path, reason: 'redirect-loop' };
             }
-            current = { path: outcome.path, params: outcome.params };
+            current = { path: outcome.path, params: outcome.params, ifOpen: outcome.ifOpen };
             break;
           case 'block':
             return { kind: 'blocked', path: current.path, message: outcome.message };
@@ -323,16 +345,22 @@ export function createNavigationGuards<ParamList extends GuardParamList<ParamLis
       }
 
       switch (result.kind) {
-        case 'open':
+        case 'open': {
+          const committed = guards.clearedParams(result.params, result.path);
+          if (result.ifOpen) {
+            ifOpenByParams.set(committed, result.ifOpen);
+          }
           committer?.({
             path: result.path,
-            params: guards.clearedParams(result.params, result.path),
+            params: committed,
             redirected: result.redirected,
+            ...(result.ifOpen ? { ifOpen: result.ifOpen } : null),
             requestedPath: path,
             source,
             action,
           });
           return;
+        }
         case 'blocked':
           onBlocked?.({ path: result.path, message: result.message, source });
           return;
@@ -392,6 +420,8 @@ export function createNavigationGuards<ParamList extends GuardParamList<ParamLis
       const clearedFor = cleared.get(params);
       return path === undefined || clearedFor === undefined || clearedFor === path;
     },
+    ifOpenOf: (params) =>
+      typeof params === 'object' && params !== null ? ifOpenByParams.get(params) : undefined,
     needsCheck: (path, params) => guardsByPath.has(path) && !guards.isCleared(params, path),
     isContainer: (path) => registry?.isContainer?.(path),
   };

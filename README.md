@@ -344,8 +344,8 @@ What it returns (using the functions from the context):
 
 | Outcome | Effect |
 | --- | --- |
-| `proceed(params?)` | The screen opens. Given `params`, it opens with them (data the check fetched); typed as this screen's params |
-| `redirect(path, params?)` | Another screen opens instead; `canOpen` and the target's own guard apply too. `path` must be a screen of the list and `params` that screen's params (required when the screen requires them) |
+| `proceed(params?, { ifOpen? })` | The screen opens. Given `params`, it opens with them (data the check fetched); typed as this screen's params. `ifOpen`: what to do when it is already open (below) |
+| `redirect(path, params?, { ifOpen? })` | Another screen opens instead; `canOpen` and the target's own guard apply too. `path` must be a screen of the list and `params` that screen's params (required when the screen requires them). `ifOpen`: what to do when that screen is already open (below) |
 | `block(message?)` | Nothing opens; `onBlocked` is called |
 
 ```ts
@@ -363,6 +363,65 @@ runtime.
 A thrown error, a timeout (default 15 s), a redirect loop (default: at most 5 redirects) or no returned outcome all
 fail **closed**: nothing opens and `onFailed({ reason })` is called
 (`'error' | 'timeout' | 'redirect-loop' | 'no-outcome'`).
+
+### When the screen is already open
+
+The screen a guard opens may already be open in its stack: as the focused screen (a deeplink to the screen the user
+is on, with other params) or further down. Left to React Navigation's `navigate`, the open screen is not mounted
+again, so whatever it built from the old params on mount (a form, a title, a request) stays. What happens to a screen
+further down also differs between versions. `ifOpen` lets the guard decide, for this one outcome:
+
+```ts
+guards.beforeEnter('loan-application', ({ params, redirect }) =>
+  redirect('loan-form', { module: params.module }, {
+    ifOpen: ({ focused, sameParams }) => {
+      if (!focused) return 'push';            // leave the stack alone, open a new one on top
+      return sameParams ? 'keep' : 'replace'; // on it already: mount it again only for new params
+    },
+  }),
+);
+```
+
+| `ifOpen` | It is the focused screen | It is further down the stack |
+| --- | --- | --- |
+| `'navigate'` _(default)_ | Params swapped, not mounted again | React Navigation 6: gone back to, params swapped. React Navigation 7: stays where it is, a new one opens on top |
+| `'update'` | Params swapped, not mounted again | Gone back to, params swapped, not mounted again |
+| `'replace'` | Replaced by a new route (new key): mounts again with the new params | Gone back to, then replaced: mounts again with the new params |
+| `'keep'` | Nothing happens at all | Gone back to and left as it is (params unchanged) |
+| `'push'` | Stays, a second one opens on top | Stays where it is, a new one opens on top |
+
+"Gone back to" closes the screens above it. Every mode but `'navigate'` gives the same result on React Navigation 6
+and 7; `'navigate'` is whatever your version's `navigate` does.
+
+Instead of a fixed mode, `ifOpen` can be a function that chooses per case (return `undefined` for `'navigate'`). It
+is told about the open screen:
+
+| Field | |
+| --- | --- |
+| `path` | The screen |
+| `params` | The params it is being opened with (merged over the screen's `initialParams`, as the router would) |
+| `openParams` | The params of the route that is open |
+| `sameParams` | `params` and `openParams` hold the same values |
+| `focused` | It is the focused screen of its stack; `false`: it is further down |
+| `above` | Names of the screens above it, bottom to top (empty when `focused`): `'update'`, `'replace'` and `'keep'` close them |
+
+- **`sameParams`** compares the values, not the objects: plain objects and arrays deeply, dates by time, anything
+  else with `Object.is`; keys holding `undefined` count as absent. The same comparison is exported as
+  `equalParams(a, b)`.
+- **Which route is "the open one":** the one matching the screen's `getId` when it has one, else the focused route
+  when it is this screen, else the last route of this screen in the stack. When the screen is not open, it opens as
+  usual and `ifOpen` is not consulted.
+- **`focused`** is about the stack that holds the screen, not about the whole app: the stack itself may sit in a tab
+  that is not selected.
+- `proceed` uses its own `ifOpen`; without one, the `ifOpen` of the redirect that led to this screen applies. A
+  further redirect uses its own.
+- It applies when the screen is opened with `navigate`: redirect targets, deeplinks and replayed `navigate` calls.
+  A replayed `push` / `replace` stays as it was. It is applied by the **stack** navigator that holds the screen; on a
+  tab or drawer navigator (every screen is always there) the router's own behaviour stays. The choice travels on the
+  params object the guards dispatch, so a custom `navigate` option keeps it as long as it passes that object on as
+  the innermost params (as it should).
+- An `ifOpen` function runs inside the router: keep it fast and pure. If it throws, the error is logged and
+  `'navigate'` applies.
 
 ## API
 
@@ -384,9 +443,10 @@ fail **closed**: nothing opens and `onFailed({ reason })` is called
 | `createNavigationCommitter(options)` | A committer that dispatches the resolved result; only for wiring by hand without `navigationRef` |
 | `unguardedRouteIn(guards, state)` | The first guarded screen in a state whose check has not run |
 | `targetPath`, `targetParams`, `withTargetParams`, `focusedLeafRoute` | Action / state helpers |
+| `equalParams(a, b)` | The value comparison behind `sameParams` of `ifOpen` |
 
 The guards object: `access`, `navigationRef`, `beforeEnter`, `has`, `clear`, `request`, `resolve`, `cancel`,
-`getPending`, `subscribe`, `setCommitter`, `clearedParams`, `carryClearance`, `isCleared`, `needsCheck`,
+`getPending`, `subscribe`, `setCommitter`, `clearedParams`, `carryClearance`, `isCleared`, `ifOpenOf`, `needsCheck`,
 `isContainer`, `hold`.
 
 `guards.access`: `isAllowed`, `load`, `setScreens`, `reset`, `bumpGeneration`, `denied`, `getState`, `subscribe`.

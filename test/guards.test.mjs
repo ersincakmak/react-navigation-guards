@@ -6,6 +6,7 @@ const {
   block,
   createNavigationGuards,
   createNavigationCommitter,
+  equalParams,
   guardRouter,
   holdLinkState,
   proceed,
@@ -563,5 +564,177 @@ describe('guards along a nested chain', () => {
     }
     assert.notEqual(guarded.getStateForAction(state, action, {}), state);
     assert.deepEqual(ran, ['tabs', 'home', 'tabs']);
+  });
+});
+
+describe('ifOpen: the screen is already open', () => {
+  /** StackRouter of React Navigation 6, reduced: NAVIGATE goes back to the last route of that name and swaps its params, or pushes. */
+  const v6Stack = () => ({
+    getStateForAction(state, action) {
+      const { name, params } = action.payload ?? {};
+      const push = () => {
+        const routes = [...state.routes, { key: `${name}-pushed`, name, params }];
+        return { ...state, routes, index: routes.length - 1 };
+      };
+      if (action.type === 'NAVIGATE') {
+        const i = state.routes.map((r) => r.name).lastIndexOf(name);
+        return i === -1
+          ? push()
+          : { ...state, index: i, routes: [...state.routes.slice(0, i), { ...state.routes[i], params }] };
+      }
+      return action.type === 'PUSH' ? push() : null;
+    },
+  });
+  const stack = (...routes) => ({
+    type: 'stack',
+    key: 'stack-1',
+    routeNames: ['home', 'loan', 'form', 'status'],
+    index: routes.length - 1,
+    routes: routes.map(([name, params], i) => ({ key: `${name}-${i}`, name, params })),
+  });
+
+  let own, guarded, dispatched;
+  beforeEach(() => {
+    dispatched = [];
+    own = createNavigationGuards();
+    own.setCommitter(createNavigationCommitter({ dispatch: (a) => dispatched.push(a) }));
+    guarded = withNavigationGuards(own, v6Stack)({});
+  });
+
+  /** Dispatch `type` to `name` on `state`: it is held, the guard decides, the committed action runs on `state`. */
+  const open = async (state, name, params, options = {}, type = 'NAVIGATE') => {
+    assert.equal(guarded.getStateForAction(state, { type, payload: { name, params } }, options), state);
+    await flush();
+    return guarded.getStateForAction(state, dispatched.at(-1), options);
+  };
+
+  it('replace: the focused screen is mounted again with the new params', async () => {
+    own.beforeEnter('loan', ({ redirect: to }) => to('form', { m: 'edu' }, { ifOpen: 'replace' }));
+    const state = stack(['home'], ['form', { m: 'personal' }]);
+    const next = await open(state, 'loan');
+    assert.deepEqual(names(next), ['home', 'form']);
+    assert.equal(next.index, 1);
+    assert.equal(next.routes[0], state.routes[0]);
+    assert.notEqual(next.routes[1].key, 'form-1');
+    assert.deepEqual(next.routes[1].params, { m: 'edu' });
+  });
+
+  it('replace: an open screen further down the stack is gone back to first', async () => {
+    own.beforeEnter('loan', ({ redirect: to }) => to('form', { m: 'edu' }, { ifOpen: 'replace' }));
+    const state = stack(['home'], ['form', { m: 'personal' }], ['status', { id: 1 }]);
+    const next = await open(state, 'loan');
+    assert.deepEqual(names(next), ['home', 'form']);
+    assert.equal(next.index, 1);
+    assert.notEqual(next.routes[1].key, 'form-1');
+    assert.deepEqual(next.routes[1].params, { m: 'edu' });
+  });
+
+  it('keep: the open screen stays as it is (nothing changes when it is focused)', async () => {
+    own.beforeEnter('loan', ({ redirect: to }) => to('form', { m: 'edu' }, { ifOpen: 'keep' }));
+    const focused = stack(['home'], ['form', { m: 'personal' }]);
+    assert.equal(await open(focused, 'loan'), focused);
+    const below = stack(['home'], ['form', { m: 'personal' }], ['status', { id: 1 }]);
+    const next = await open(below, 'loan');
+    assert.deepEqual(names(next), ['home', 'form']);
+    assert.equal(next.index, 1);
+    assert.equal(next.routes[1], below.routes[1]);
+  });
+
+  it('a function chooses from the open route: keep the same params, replace new ones', async () => {
+    const seen = [];
+    const ifOpen = (screen) => (seen.push(screen), screen.sameParams ? 'keep' : 'replace');
+    own.beforeEnter('loan', ({ params, redirect: to }) => to('form', { m: params.m }, { ifOpen }));
+    const state = stack(['home'], ['form', { m: 'edu', note: undefined }]);
+    assert.equal(await open(state, 'loan', { m: 'edu' }), state);
+    assert.equal(seen[0].path, 'form');
+    assert.equal(seen[0].sameParams, true);
+    assert.equal(seen[0].openParams, state.routes[1].params);
+    assert.deepEqual(seen[0].params, { m: 'edu' });
+    const next = await open(state, 'loan', { m: 'car' });
+    assert.equal(seen[1].sameParams, false);
+    assert.notEqual(next.routes[1].key, 'form-1');
+    assert.deepEqual(next.routes[1].params, { m: 'car' });
+  });
+
+  it('navigate (the default) leaves it to the router', async () => {
+    for (const options of [undefined, { ifOpen: 'navigate' }, { ifOpen: () => undefined }]) {
+      own.beforeEnter('loan', ({ redirect: to }) => to('form', { m: 'edu' }, options));
+      const state = stack(['home'], ['form', { m: 'personal' }]);
+      const next = await open(state, 'loan');
+      assert.equal(next.routes[1].key, 'form-1');
+      assert.deepEqual(next.routes[1].params, { m: 'edu' });
+    }
+  });
+
+  it('proceed: its own ifOpen, else the one of the redirect that led to it', async () => {
+    const resolve = () => own.resolve('loan', undefined, { source: 'navigation' });
+    own.beforeEnter('loan', ({ redirect: to }) => to('form', { m: 1 }, { ifOpen: 'replace' }));
+    own.beforeEnter('form', ({ proceed: go }) => go());
+    assert.equal((await resolve()).ifOpen, 'replace');
+    own.beforeEnter('form', ({ params, proceed: go }) => go(params, { ifOpen: 'keep' }));
+    assert.equal((await resolve()).ifOpen, 'keep');
+    own.beforeEnter('form', ({ redirect: to }) => to('status', { id: 1 }));
+    assert.equal('ifOpen' in (await resolve()), false);
+  });
+
+  it('proceed with ifOpen, for a navigate to the guarded screen that is open', async () => {
+    own.beforeEnter('form', ({ params, proceed: go }) => go(params, { ifOpen: 'replace' }));
+    const state = stack(['home'], ['form', { m: 'personal' }]);
+    const next = await open(state, 'form', { m: 'edu' });
+    assert.deepEqual(names(next), ['home', 'form']);
+    assert.notEqual(next.routes[1].key, 'form-1');
+    assert.deepEqual(next.routes[1].params, { m: 'edu' });
+  });
+
+  it('initialParams are part of the comparison; getId picks the open route', async () => {
+    const ifOpen = ({ sameParams }) => (sameParams ? 'keep' : 'replace');
+    own.beforeEnter('loan', ({ redirect: to }) => to('form', { m: 'edu' }, { ifOpen }));
+    const withInitial = stack(['home'], ['form', { tab: 'a', m: 'edu' }]);
+    assert.equal(await open(withInitial, 'loan', undefined, { routeParamList: { form: { tab: 'a' } } }), withInitial);
+
+    own.beforeEnter('loan', ({ redirect: to }) => to('form', { m: 'edu' }, { ifOpen: 'replace' }));
+    const byId = stack(['home'], ['form', { m: 'edu' }], ['form', { m: 'car' }]);
+    const next = await open(byId, 'loan', undefined, { routeGetIdList: { form: ({ params }) => params?.m } });
+    assert.deepEqual(names(next), ['home', 'form']);
+    assert.equal(next.index, 1);
+    assert.notEqual(next.routes[1].key, 'form-1');
+  });
+
+  it('only a NAVIGATE on a stack: a PUSH and a tab state go to the router', async () => {
+    own.beforeEnter('form', ({ params, proceed: go }) => go(params, { ifOpen: 'replace' }));
+    const state = stack(['home'], ['form', { m: 'personal' }]);
+    assert.deepEqual(names(await open(state, 'form', { m: 'edu' }, {}, 'PUSH')), ['home', 'form', 'form']);
+    const tabs = { ...stack(['home'], ['form', { m: 'personal' }]), type: 'tab' };
+    assert.equal((await open(tabs, 'form', { m: 'edu' })).routes[1].key, 'form-1');
+  });
+
+  it('an ifOpen that throws is reported, and the router decides', async () => {
+    const errors = mock.method(console, 'error', () => undefined);
+    own.beforeEnter('loan', ({ redirect: to }) =>
+      to('form', { m: 'edu' }, { ifOpen: () => { throw new Error('boom'); } }),
+    );
+    const next = await open(stack(['home'], ['form', { m: 'personal' }]), 'loan');
+    assert.equal(next.routes[1].key, 'form-1');
+    assert.equal(errors.mock.callCount(), 1);
+  });
+
+  it('the commit carries ifOpen, and so does its params object', async () => {
+    guards.beforeEnter('loan', () => redirect('form', { m: 1 }, { ifOpen: 'replace' }));
+    router.getStateForAction(home(), { type: 'NAVIGATE', payload: { name: 'loan' } }, {});
+    await flush();
+    assert.equal(commits[0].ifOpen, 'replace');
+    assert.equal(guards.ifOpenOf(commits[0].params), 'replace');
+    assert.equal(guards.ifOpenOf({ m: 1 }), undefined);
+  });
+
+  it('equalParams compares values', () => {
+    assert.equal(equalParams(undefined, {}), true);
+    assert.equal(equalParams({ a: 1, b: undefined }, { a: 1 }), true);
+    assert.equal(equalParams({ a: [1, { b: 2 }] }, { a: [1, { b: 2 }] }), true);
+    assert.equal(equalParams({ d: new Date(5) }, { d: new Date(5) }), true);
+    assert.equal(equalParams({ a: 1 }, { a: '1' }), false);
+    assert.equal(equalParams({ a: [1] }, { a: [1, 2] }), false);
+    class Box { constructor(v) { this.v = v; } }
+    assert.equal(equalParams({ x: new Box(1) }, { x: new Box(1) }), false);
   });
 });

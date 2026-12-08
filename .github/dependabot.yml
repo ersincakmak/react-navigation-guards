@@ -9,6 +9,10 @@ updates:
       dev-dependencies:
         dependency-type: development
         update-types: [minor, patch]
+    ignore:
+      # Pinned on purpose: the tests run against this React Navigation major too.
+      - dependency-name: routers-v6
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: github-actions
     directory: /
