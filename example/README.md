@@ -39,6 +39,7 @@ example/
 │   ├── server.ts           a pretend backend whose answers the Home screen can change
 │   ├── navigation.ts       the param lists, typed once for all three versions
 │   ├── ui.tsx              buttons, pills and the frame every screen is drawn in
+│   ├── decodeUriComponent.js  a wrapper Metro gives to query-string (v5, v6)
 │   └── demo.ts, events.ts, store.ts
 ├── v7/App.tsx              stock navigators + UNSTABLE_router
 ├── v6/App.tsx              stock navigators + UNSTABLE_router (patched in), v6/patches/
@@ -52,7 +53,7 @@ Start reading at `shared/guards.ts`, then the `App.tsx` of the version you use.
 - **Metro** (`metro.config.js`, the same file in each app) resolves `react-navigation-guards`,
   `react-navigation-guards/react` and `react-navigation-guards/react-native` to files in `../../src`, watches
   `src/` and `shared/`, and resolves every package from the app's own `node_modules`, so there is one copy of
-  `react` and `react-native`.
+  `react` and `react-native`. It also wraps one dependency of React Navigation 5 and 6 (see Known issues).
 - **TypeScript** (`tsconfig.json`) maps the same three names with `paths`, and maps `@react-navigation/*` to the
   app's `node_modules`. `shared/` is therefore type-checked three times, once against each major.
 
@@ -157,6 +158,11 @@ major, the other modes behave the same everywhere.
   note about an old react-navigation version (v5).
 - **`v6/patches/` is tied to `@react-navigation/core` 6.4.17**, which is why that version is pinned in
   `v6/package.json`. The patch was written by following the skill shipped in the package (`skills/`).
+- **`overrides` in each `package.json` close security advisories without changing React Navigation.**
+  `minimatch` (Expo's build tooling, all three apps) is raised to a patched release. In `v5/` and `v6/`,
+  `decode-uri-component` is raised too: React Navigation 5 and 6 reach it through `query-string` 6 / 7, which
+  loads it with `require()`, while the patched releases are ES modules. `shared/decodeUriComponent.js` hands
+  `query-string` the function, and `metro.config.js` points the import at that file.
 - **Deeplinks are delivered in-app.** The `Deeplink: …` buttons hand the URL to React Navigation's `linking`
   through a custom `subscribe`, so the scenarios do not depend on the operating system's URL handling.
 

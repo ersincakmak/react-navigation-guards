@@ -32,12 +32,18 @@ config.resolver.extraNodeModules = new Proxy(
 
 const pinned = ['react', 'react-native', 'react/jsx-runtime', 'react/jsx-dev-runtime'];
 
+// Only React Navigation 5 and 6 have this package; see the file for why it is wrapped.
+const decodeUriComponent = path.join(shared, 'decodeUriComponent.js');
+
 const defaultResolve = (context, moduleName, platform) =>
   context.resolveRequest(context, moduleName, platform);
 
 config.resolver.resolveRequest = (context, moduleName, platform) => {
   if (library[moduleName]) {
     return { type: 'sourceFile', filePath: library[moduleName] };
+  }
+  if (moduleName === 'decode-uri-component' && context.originModulePath !== decodeUriComponent) {
+    return { type: 'sourceFile', filePath: decodeUriComponent };
   }
   // Pin react / react-native (and subpaths) to this app's node_modules.
   if (pinned.some((p) => moduleName === p || moduleName.startsWith(p + '/'))) {
